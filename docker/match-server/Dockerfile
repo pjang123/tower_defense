@@ -13,7 +13,7 @@
 #             -v /abs/path/GAME_WORLD_TEMPLATES:/opt/td-server/GAME_WORLD_TEMPLATES:ro \
 #             td-match:latest
 #
-# NOTE on versions: the plugin targets Java 25 and Paper api-version 26.1.2
+# NOTE on versions: the plugin targets Java 25 and Paper api-version 26.2
 # (see pom.xml / plugin.yml) — NOT the Java 21 the original refactor note assumed.
 # Both are overridable build args below.
 
@@ -22,7 +22,7 @@ ARG JAVA_VERSION=25
 # defaults to the JDK image. Override with --build-arg RUNTIME_IMAGE=eclipse-temurin:25-jre
 # if/when a JRE image is available, or pin to an LTS for a smaller image.
 ARG RUNTIME_IMAGE=eclipse-temurin:25-jdk
-ARG PAPER_VERSION=26.1.2
+ARG PAPER_VERSION=26.2
 
 # ---- Stage 1: compile the plugin -------------------------------------------
 FROM maven:3-eclipse-temurin-${JAVA_VERSION} AS build
@@ -50,14 +50,16 @@ RUN apt-get update \
 
 WORKDIR ${SERVER_DIR}
 
-# Fetch the correct PaperMC build for ${PAPER_VERSION}. The latest build number is
-# resolved from the download API at build time so the image always pins a real jar.
-# If 26.1.2 is not served by api.papermc.io, override --build-arg PAPER_VERSION=<ver>.
+# Fetch the latest STABLE PaperMC build for ${PAPER_VERSION} at build time so the image
+# always pins a real jar. Uses the v3 "fill" API (the old v2 api.papermc.io endpoint has
+# been sunset); the build list is newest-first and each build carries a direct download URL.
+# If ${PAPER_VERSION} has no stable build yet, override --build-arg PAPER_VERSION=<ver>.
 RUN set -eux; \
-    base="https://api.papermc.io/v2/projects/paper/versions/${PAPER_VERSION}"; \
-    build="$(curl -fsSL "${base}/builds" | jq -r '.builds[-1].build')"; \
-    jar="paper-${PAPER_VERSION}-${build}.jar"; \
-    curl -fsSL -o "${SERVER_DIR}/paper.jar" "${base}/builds/${build}/downloads/${jar}"; \
+    api="https://fill.papermc.io/v3/projects/paper/versions/${PAPER_VERSION}/builds"; \
+    url="$(curl -fsSL -H 'User-Agent: td-match-server' "${api}" \
+            | jq -r '[.[] | select(.channel=="STABLE")][0].downloads."server:default".url')"; \
+    test -n "${url}" && test "${url}" != "null"; \
+    curl -fsSL -o "${SERVER_DIR}/paper.jar" "${url}"; \
     echo "eula=true" > "${SERVER_DIR}/eula.txt"
 
 # Server config tuned for one ephemeral match behind a Velocity proxy.

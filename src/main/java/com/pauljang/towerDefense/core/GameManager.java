@@ -2328,15 +2328,15 @@ public class GameManager {
     }
 
     public void challengePlayer(Player challenger, Player target) {
-        if (currentState == GameState.ACTIVE || currentState == GameState.STARTING) {
-            challenger.sendMessage(ChatColor.RED + "A match is already in progress!");
+        if (getPlayerMatch(challenger.getUniqueId()) != null || getPlayerMatch(target.getUniqueId()) != null) {
+            challenger.sendMessage(ChatColor.RED + "You or your target are already in a match!");
             return;
         }
         if (challenger.getUniqueId().equals(target.getUniqueId())) {
             challenger.sendMessage(ChatColor.RED + "You cannot challenge yourself!");
             return;
         }
-        
+
         pendingChallenger = challenger.getUniqueId();
         pendingChallengeTarget = target.getUniqueId();
         challengeTimestamp = System.currentTimeMillis();
@@ -2360,8 +2360,8 @@ public class GameManager {
             pendingChallengeTarget = null;
             return;
         }
-        if (currentState == GameState.ACTIVE || currentState == GameState.STARTING) {
-            target.sendMessage(ChatColor.RED + "A match is already in progress!");
+        if (getPlayerMatch(target.getUniqueId()) != null || getPlayerMatch(pendingChallenger) != null) {
+            target.sendMessage(ChatColor.RED + "You or the challenger are already in a match!");
             return;
         }
 
@@ -2377,36 +2377,12 @@ public class GameManager {
         pendingChallengeTarget = null;
 
         Bukkit.broadcastMessage(ChatColor.GREEN + "" + ChatColor.BOLD + "========================================");
-        Bukkit.broadcastMessage(ChatColor.YELLOW + challenger.getName() + " vs " + target.getName() + " duel has started!");
+        Bukkit.broadcastMessage(ChatColor.YELLOW + challenger.getName() + " vs " + target.getName() + " duel accepted! Vote for a map...");
         Bukkit.broadcastMessage(ChatColor.GREEN + "" + ChatColor.BOLD + "========================================");
 
-        startPvPMatch(challenger, target);
-    }
-
-    public void startPvPMatch(Player p1, Player p2) {
-        // Silent cleanup instead of triggering the ENDED state, which would flash the victory screen.
-        // (The actual cleanup calls live in the "Wipe active objects" block below.)
-
-        // Reset players
-        resetPlayerForMatch(p1, "1");
-        resetPlayerForMatch(p2, "2");
-
-        // Set health
-        arenaHealth.put("1", maxCastleHealth);
-        arenaHealth.put("2", maxCastleHealth);
-
-        // Wipe active objects
-        plugin.getMobManager().cleanup();
-        plugin.getTowerManager().cleanup();
-        cleanupSpells();
-        cleanupCastleHolograms();
-
-        // Teleport
-        teleportToArenaStart(p1, "1");
-        teleportToArenaStart(p2, "2");
-
-        // Start match state
-        setGameState(GameState.STARTING);
+        // Duels run through the same map-vote -> startMatch pipeline as the normal multiplayer queue
+        // (registers a real Match / playerToMatch entry, which the economy and per-match world all key off).
+        plugin.getQueueManager().startDuel(challenger, target);
     }
 
     private void resetPlayerForMatch(Player player, String arena) {

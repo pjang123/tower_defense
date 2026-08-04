@@ -40,16 +40,17 @@ docker run --rm -p 25565:25565 \
 |-----|---------|-----|
 | `JAVA_VERSION` | `25` | Matches `pom.xml` (`maven.compiler.target`). |
 | `RUNTIME_IMAGE` | `eclipse-temurin:25-jdk` | Temurin ships `-jre` only for LTS. Set `eclipse-temurin:25-jre` if available. |
-| `PAPER_VERSION` | `26.1.2` | Matches `plugin.yml` `api-version`. |
+| `PAPER_VERSION` | `26.2` | Matches `plugin.yml` `api-version`. |
 
 ## Decisions & assumptions you should review
 
 - **Java 25, not Java 21.** The original refactor note assumed a "Java 21 JRE base", but
-  the project actually targets Java 25 (`pom.xml`) and Paper `26.1.2` (`plugin.yml`). The
+  the project actually targets Java 25 (`pom.xml`) and Paper `26.2` (`plugin.yml`). The
   image follows the real toolchain.
-- **PaperMC `26.1.2` download.** I could not verify that `api.papermc.io` serves builds for
-  `26.1.2`. The fetch script discovers the build number dynamically; if that version isn't
-  published, pass `--build-arg PAPER_VERSION=<a-real-version>`.
+- **PaperMC `26.2` download.** The fetch uses the v3 `fill.papermc.io` API (the old v2
+  `api.papermc.io` endpoint has been sunset) and pins the latest **stable** build for
+  `PAPER_VERSION` at build time. If that version line has no stable build yet, pass
+  `--build-arg PAPER_VERSION=<a-real-version>`.
 - **Maps are bind-mounted, not baked in.** Mount your `GAME_WORLD_TEMPLATES/` tree read-only at
   `/opt/td-server/GAME_WORLD_TEMPLATES` — each map a `{SINGLE_PLAYER,MULTI_PLAYER}/<id>/` folder with
   `map.yml` plus the world's `level.dat`/`region/`. Edit on the host and drop in anytime; no rebuild.

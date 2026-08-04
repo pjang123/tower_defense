@@ -9,7 +9,7 @@ system is instrumented end-to-end with a two-layer Prometheus + Grafana observab
 self-hosted on a single Proxmox homelab node.
 
 > **Runs on:** HP EliteDesk 800 G3 Mini (Intel i5-6600T, 16 GB RAM, ~256 GB SSD) → Proxmox VE → Ubuntu
-> Server VM → Docker. **Stack:** PaperMC 26.1.2, Velocity 3.5, Java 21/25, Redis 7, Prometheus, Grafana.
+> Server VM → Docker. **Stack:** PaperMC 26.2, Velocity 3.5, Java 21/25, Redis 7, Prometheus, Grafana.
 
 ---
 
@@ -264,7 +264,7 @@ state and decides when to stop (log sentinel → watchdog). The external reaper 
 keeps the happy path simple and the failure path safe, and avoids the lobby having to track and command
 every container's lifecycle.
 
-**Flat, single-layout world templates.** PaperMC 26.1.2's world-migration refuses to run when a world
+**Flat, single-layout world templates.** PaperMC 26.2's world-migration refuses to run when a world
 has both a legacy top-level `region/` and a nested `dimensions/minecraft/overworld/region/`. Templates
 are kept in a single top-level layout matching the migrator's expectations (see §9).
 
@@ -296,7 +296,7 @@ A non-exhaustive record of real problems hit and fixed — the texture behind th
   local `lobby_world` instead of the real lobby. Fixed by detecting match-server mode and sending
   players back through the proxy with a `Connect` plugin message — and by suppressing a *second*
   teleport in `endMatch`'s world-teardown step that was overriding the proxy send.
-- **PaperMC 26.1.2 world-migration crash.** Single-player templates carried both legacy and nested world
+- **PaperMC 26.2 world-migration crash.** Single-player templates carried both legacy and nested world
   layouts, so the migrator refused to overwrite. Fixed by flattening templates to a single top-level
   layout (matching the working multiplayer maps).
 - **Prometheus Docker SD label casing.** Docker SD does **not** lowercase label names — it only replaces
@@ -414,7 +414,7 @@ To op yourself on an offline-mode match/lobby server:
 
 ## 14. Tech stack summary
 
-- **Game / plugin:** Java, PaperMC 26.1.2, Bukkit API
+- **Game / plugin:** Java, PaperMC 26.2, Bukkit API
 - **Proxy:** Velocity 3.5 (modern forwarding), custom Redis-driven router plugin
 - **Orchestration:** Pure-JDK (`ProcessBuilder` + Docker CLI), Redis pub/sub over raw RESP
 - **Containerization:** Docker, Docker Compose, user-defined bridge network, Docker service discovery

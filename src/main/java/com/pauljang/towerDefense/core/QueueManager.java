@@ -118,6 +118,21 @@ public class QueueManager {
         }
     }
 
+    /**
+     * Starts a 1v1 duel between two specific players (from {@code /td challenge} + {@code /td accept}),
+     * reusing the normal multiplayer map-vote -> startMatch pipeline rather than a parallel state
+     * machine. Pulls both players out of the regular queues first so they can't be double-booked.
+     */
+    public void startDuel(Player p1, Player p2) {
+        for (Player p : List.of(p1, p2)) {
+            UUID uuid = p.getUniqueId();
+            singlePlayerQueue.remove(uuid);
+            multiPlayerQueue.remove(uuid);
+            removeVoteItem(p);
+        }
+        startVoting(new ArrayList<>(List.of(p1.getUniqueId(), p2.getUniqueId())), false);
+    }
+
     private void startVoting(List<UUID> playerIds, boolean singlePlayer) {
         String mode = singlePlayer ? "Single Player" : "Multiplayer";
         plugin.getLogger().info("Starting voting for " + mode + " mode with " + playerIds.size() + " players");
