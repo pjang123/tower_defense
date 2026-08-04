@@ -53,12 +53,15 @@ public final class DockerMatchProvisioner implements MatchProvisioner {
         }
         // Everything after the container starts must reap it on failure so we never orphan a container.
         try {
-            String mapping = runDocker(List.of("docker", "port", containerId, "25565/tcp"), "read published port");
-            HostPort hp = parseHostPort(mapping);
-            awaitReachable(hp.host(), hp.port());
+            // All containers share td-net, so reach the match by its container name on the
+            // internal port (27565). The published host port isn't reachable via 127.0.0.1
+            // from inside another container.
+            String host = containerName;
+            int port = 25565;
+            awaitReachable(host, port);
             log.info("[orchestration] match " + request.matchId() + " -> container " + containerId
-                    + " reachable on " + hp.host() + ":" + hp.port());
-            return new MatchInstance(request.matchId(), containerId, hp.host(), hp.port());
+                    + " reachable on " + host + ":" + port);
+            return new MatchInstance(request.matchId(), containerId, host, port);
         } catch (ProvisionException e) {
             safeRemove(containerId);
             throw e;
@@ -67,10 +70,11 @@ public final class DockerMatchProvisioner implements MatchProvisioner {
 
     private List<String> buildRunCommand(MatchRequest request, String containerName) {
         List<String> cmd = new ArrayList<>(List.of(
-                "docker", "run", "-d",
-                "--name", containerName,
-                "--label", "td.matchId=" + request.matchId(),
-                "-P"));
+        "docker", "run", "-d",
+        "--name", containerName,
+        "--label", "td.matchId=" + request.matchId(),
+        "--network", "td-net",
+        "-P"));
         // Maps are bind-mounted read-only so they can be edited on the host without rebuilding.
         if (mapsDir != null && !mapsDir.isBlank()) {
             cmd.add("-v");
@@ -96,6 +100,54 @@ public final class DockerMatchProvisioner implements MatchProvisioner {
     public void shutdown(MatchInstance instance) {
         if (instance.containerId() == null || instance.containerId().isBlank()) return;
         safeRemove(instance.containerId());
+    }
+
+    /**
+     * Garbage-collects orphaned match containers: any container carrying our td.matchId label that has
+     * been running longer than maxAgeSeconds is force-removed. A healthy match either finishes (its
+     * in-container watchdog stops it on the ENDED sentinel) or is short-lived, so a long-running
+     * container is one that never got players or was abandoned mid-game. Returns the number reaped.
+     */
+    /** Counts currently-running match containers (those carrying our td.matchId label). -1 on error. */
+    public int countRunning() {
+        try {
+            String out = runDocker(java.util.List.of(
+                    "docker", "ps", "-q", "--filter", "label=td.matchId"), "count match containers");
+            int n = 0;
+            for (String id : out.split("\\s+")) if (!id.isBlank()) n++;
+            return n;
+        } catch (ProvisionException e) {
+            log.warning("[orchestration] could not count running containers: " + e.getMessage());
+            return -1;
+        }
+    }
+
+    public int reapStale(long maxAgeSeconds) {
+        int reaped = 0;
+        try {
+            String out = runDocker(java.util.List.of(
+                    "docker", "ps", "-q", "--filter", "label=td.matchId"), "list match containers");
+            for (String id : out.split("\\s+")) {
+                if (id.isBlank()) continue;
+                try {
+                    String started = runDocker(java.util.List.of(
+                            "docker", "inspect", "-f", "{{.State.StartedAt}}", id), "inspect container").trim();
+                    java.time.Instant t0 = java.time.Instant.parse(started);
+                    long ageSeconds = java.time.Duration.between(t0, java.time.Instant.now()).getSeconds();
+                    if (ageSeconds >= maxAgeSeconds) {
+                        runDocker(java.util.List.of("docker", "rm", "-f", id), "reap stale container");
+                        log.info("[orchestration] reaped stale match container " + id
+                                + " (age " + ageSeconds + "s >= " + maxAgeSeconds + "s)");
+                        reaped++;
+                    }
+                } catch (RuntimeException e) {
+                    log.warning("[orchestration] could not evaluate container " + id + " for reaping: " + e.getMessage());
+                }
+            }
+        } catch (ProvisionException e) {
+            log.warning("[orchestration] reap sweep failed to list containers: " + e.getMessage());
+        }
+        return reaped;
     }
 
     /** Polls the match server's port until it accepts a connection, so the proxy never routes too early. */

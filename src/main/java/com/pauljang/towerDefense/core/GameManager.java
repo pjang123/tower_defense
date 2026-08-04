@@ -429,6 +429,7 @@ public class GameManager {
     private boolean matchServerMode = false;
     private Match matchServerMatch = null;
     private boolean matchServerActivated = false;
+    private MatchServerMetrics matchServerMetrics = null;
     // Expected routed roster (TD_PLAYER_UUIDS), in lobby order, and each player's pre-assigned arena.
     // Empty when the orchestrator passed no roster (older provisioner) — then the match starts on the
     // first join instead of waiting for everyone.
@@ -441,6 +442,35 @@ public class GameManager {
     /** True when this JVM was booted as an ephemeral per-match container (TD_MATCH_ID/TD_MAP_ID set). */
     public boolean isMatchServerMode() {
         return matchServerMode;
+    }
+
+    /** Stops the in-container match metrics exporter, if running. Called from the plugin's onDisable. */
+    public void stopMatchServerMetrics() {
+        if (matchServerMetrics != null) {
+            matchServerMetrics.stop();
+            matchServerMetrics = null;
+        }
+    }
+
+    /**
+     * In an ephemeral match-server container, shuts the server down once the last player has left an
+     * already-activated match (an abandoned mid-game match). Emits the same [TD-LIFECYCLE] ENDED
+     * sentinel the normal end paths use, so the container watchdog stops the JVM and the container exits
+     * for the orchestrator to reap. No-op in the classic single-server (lobby) flow, before activation,
+     * or while any player is still online. Call after a player disconnects.
+     */
+    public void checkMatchServerAbandoned() {
+        if (!matchServerMode || !matchServerActivated) return;
+        // Run next tick so the quitting player is already removed from the online set.
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (!Bukkit.getOnlinePlayers().isEmpty()) return; // someone is still here
+            if (matchServerMatch == null) return;
+            if (finishedMatches.contains(matchServerMatch.getMatchId())) return; // already ending
+            plugin.getLogger().info("[match-server] all players left match "
+                    + matchServerMatch.getMatchId() + "; shutting the container down.");
+            // Reuse the canonical end path so the lifecycle sentinel fires exactly once.
+            handleMatchEnd(matchServerMatch);
+        }, 20L);
     }
 
     /**
@@ -540,6 +570,12 @@ public class GameManager {
         }
         matchServerMatch = match;
         plugin.getLogger().info("[match-server] match " + match.getMatchId() + " world ready; waiting for players.");
+
+        // Start the in-container Prometheus exporter for this match's game-level health (TPS/players/heap).
+        if (matchServerMetrics == null) {
+            matchServerMetrics = new MatchServerMetrics(plugin, String.valueOf(match.getMatchId()));
+            matchServerMetrics.start();
+        }
 
         // Slot in everyone who connected during the (async) clone.
         for (Player p : Bukkit.getOnlinePlayers()) {
@@ -2038,10 +2074,36 @@ public class GameManager {
     }
 
     /**
+     * Sends a player to the "lobby" server through the Velocity proxy via the BungeeCord/Velocity
+     * "Connect" plugin message. Used by match-server containers so a finished player is moved back to
+     * the real lobby server instead of the container's local (blank) lobby_world.
+     */
+    private void sendToLobbyViaProxy(Player player) {
+        try {
+            java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+            java.io.DataOutputStream out = new java.io.DataOutputStream(b);
+            out.writeUTF("Connect");
+            out.writeUTF("lobby");
+            player.sendPluginMessage(plugin, "bungeecord:main", b.toByteArray());
+            player.sendMessage(ChatColor.YELLOW + "Returning you to the lobby...");
+        } catch (java.io.IOException e) {
+            plugin.getLogger().warning("Failed to send " + player.getName() + " to lobby via proxy: " + e.getMessage());
+        }
+    }
+
+    /**
      * Sends a single player from a finished match back to the lobby (compass click). Once the last
      * player has left the match world, the match is fully torn down.
      */
     public void returnToLobbyFromMatch(Player player) {
+        // In an ephemeral match-server container, the local lobby_world is a blank placeholder. Send the
+        // player back to the real lobby server through the proxy instead of teleporting them locally.
+        if (isMatchServerMode()) {
+            playerToMatch.remove(player.getUniqueId());
+            playerScoreboards.remove(player.getUniqueId());
+            sendToLobbyViaProxy(player);
+            return;
+        }
         Match match = playerToMatch.get(player.getUniqueId());
         org.bukkit.World lobby = Bukkit.getWorld("lobby_world");
         Location lobbySpawn = lobby != null ? lobby.getSpawnLocation() : Bukkit.getWorlds().get(0).getSpawnLocation();
@@ -2101,6 +2163,10 @@ public class GameManager {
             Player p = Bukkit.getPlayer(id);
             if (p != null) {
                 p.getInventory().clear();
+                if (isMatchServerMode()) {
+                    sendToLobbyViaProxy(p);
+                    continue;
+                }
                 p.teleport(lobbySpawn);
                 p.setGameMode(org.bukkit.GameMode.ADVENTURE);
                 p.setAllowFlight(true);
@@ -2123,7 +2189,9 @@ public class GameManager {
 
         // Unload and delete the cloned match world.
         org.bukkit.World world = match.getWorld();
-        if (world != null && !world.getPlayers().isEmpty()) {
+        // In match-server mode players are sent to the real lobby via the proxy (above), so don't
+        // teleport them into this container's blank local lobby_world as the world is torn down.
+        if (!isMatchServerMode() && world != null && !world.getPlayers().isEmpty()) {
             for (Player p : world.getPlayers()) p.teleport(lobbySpawn);
         }
         if (world != null) {

@@ -1,0 +1,89 @@
+services:
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    networks:
+      - td-net
+
+  velocity:
+    image: eclipse-temurin:21-jre
+    restart: unless-stopped
+    working_dir: /velocity
+    volumes:
+      - ./velocity-data:/velocity
+      - ../../velocity-plugin/target/td-router-0.1-SNAPSHOT.jar:/velocity/plugins/td-router.jar:ro
+      - ./velocity-start.sh:/start.sh:ro
+    environment:
+      - TD_REDIS_HOST=redis
+      - TD_REDIS_PORT=6379
+    ports:
+      - "25565:25565"
+    depends_on:
+      - redis
+    entrypoint: ["/bin/bash", "/start.sh"]
+    networks:
+      - td-net
+
+  lobby:
+    image: td-match:latest
+    restart: unless-stopped
+    volumes:
+      - ./lobby-data/server:/opt/td-server
+      - ../../GAME_WORLD_TEMPLATES:/opt/td-server/GAME_WORLD_TEMPLATES:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - TD_REDIS_HOST=redis
+      - TD_REDIS_PORT=6379
+      - TD_VELOCITY_SECRET=8wVKD9Kn6NFc
+    ports:
+      - "25566:25565"
+      - "9091:9091"
+    depends_on:
+      - redis
+      - velocity
+    networks:
+      - td-net
+
+  prometheus:
+    image: prom/prometheus:latest
+    restart: unless-stopped
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=15d'
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+      - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      - "9090:9090"
+    depends_on:
+      - lobby
+    networks:
+      - td-net
+
+  grafana:
+    image: grafana/grafana:latest
+    restart: unless-stopped
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+    networks:
+      - td-net
+
+networks:
+  td-net:
+    name: td-net
+
+volumes:
+  prometheus-data:
+  grafana-data:

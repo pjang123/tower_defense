@@ -24,4 +24,17 @@ public interface MatchProvisioner {
         public ProvisionException(String message) { super(message); }
         public ProvisionException(String message, Throwable cause) { super(message, cause); }
     }
+
+    /**
+     * Garbage-collects orphaned/stale match resources older than maxAgeSeconds. Providers that don't
+     * manage long-lived resources can leave this as a no-op. Returns the number reaped.
+     */
+    default int reapStale(long maxAgeSeconds) {
+        return 0;
+    }
+
+    /** Counts currently-running provisioned match resources. Providers that don't track this return -1. */
+    default int countRunning() {
+        return -1;
+    }
 }

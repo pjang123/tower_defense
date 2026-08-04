@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 
 /**
@@ -30,6 +32,13 @@ public final class OrchestrationService {
 
     private MatchProvisioner provisioner; // lazy
     private ExecutorService worker;       // lazy — only spun up when actually enabled and used
+    private ScheduledExecutorService reaper; // lazy — periodic orphaned-container GC
+    private MetricsServer metrics; // lazy — Prometheus exporter on METRICS_PORT
+
+    /** How often the reaper sweeps, and how old a container must be before it's considered orphaned. */
+    private static final long REAP_PERIOD_SECONDS = 60L;
+    private static final long REAP_MAX_AGE_SECONDS = 7200L; // 2h last-resort backstop; the watchdog + abandoned-check handle normal cases
+    private static final int METRICS_PORT = 9091; // Prometheus scrape target inside the lobby container
 
     public OrchestrationService(boolean enabled, String matchImage, String mapsDir, String velocitySecret,
                                 String redisHost, int redisPort, String redisPassword,
@@ -54,21 +63,74 @@ public final class OrchestrationService {
      */
     public void provisionAndRoute(String matchId, String mapId, boolean singlePlayer, List<UUID> players) {
         if (!enabled) return;
+        ensureReaper();
+        ensureMetrics();
         List<UUID> roster = List.copyOf(players);
         worker().submit(() -> doProvisionAndRoute(matchId, mapId, singlePlayer, roster));
     }
 
+    /** Lazily starts the periodic orphaned-container reaper (idempotent). */
+    private synchronized void ensureReaper() {
+        if (reaper != null) return;
+        reaper = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "td-orchestration-reaper");
+            t.setDaemon(true);
+            return t;
+        });
+        reaper.scheduleAtFixedRate(() -> {
+            try {
+                int n = provisioner().reapStale(REAP_MAX_AGE_SECONDS);
+                if (n > 0) {
+                    log.info("[orchestration] reaper swept " + n + " stale container(s)");
+                    if (metrics != null) metrics.onContainersReaped(n);
+                }
+                // Reconcile the active-matches gauge to ground truth, so containers that self-reaped
+                // (watchdog on normal end / abandoned match) are reflected even though the lobby never
+                // explicitly decremented the gauge.
+                if (metrics != null) {
+                    int running = provisioner().countRunning();
+                    if (running >= 0) metrics.setActiveMatches(running);
+                }
+            } catch (RuntimeException e) {
+                log.warning("[orchestration] reaper sweep error: " + e.getMessage());
+            }
+        }, REAP_PERIOD_SECONDS, REAP_PERIOD_SECONDS, TimeUnit.SECONDS);
+        log.info("[orchestration] orphaned-container reaper started (every " + REAP_PERIOD_SECONDS
+                + "s, max age " + REAP_MAX_AGE_SECONDS + "s)");
+    }
+
+    /** Lazily starts the Prometheus metrics endpoint (idempotent). */
+    private synchronized void ensureMetrics() {
+        if (metrics != null) return;
+        try {
+            metrics = new MetricsServer(METRICS_PORT, log);
+            metrics.start();
+        } catch (IOException e) {
+            log.warning("[orchestration] could not start metrics endpoint on :" + METRICS_PORT + ": " + e.getMessage());
+            metrics = null;
+        }
+    }
+
+    /** Exposes the metrics server so the reaper sweep can record reaped counts. */
+    MetricsServer metrics() { return metrics; }
+
     private void doProvisionAndRoute(String matchId, String mapId, boolean singlePlayer, List<UUID> players) {
         MatchInstance instance = null;
+        long t0 = System.currentTimeMillis();
+        if (metrics != null) metrics.onProvisionAttempt();
         try {
             instance = provisioner().provision(new MatchRequest(matchId, mapId, singlePlayer, players));
+            if (metrics != null) metrics.onProvisionSuccess(System.currentTimeMillis() - t0);
             long subscribers = redis.publish(MatchRouteMessage.CHANNEL,
                     MatchRouteMessage.of(instance, players).toJson());
+            if (metrics != null) metrics.onRoutePublished();
             log.info("[orchestration] match " + matchId + " ready on " + instance.host() + ":" + instance.port()
                     + "; routed " + players.size() + " player(s) to " + subscribers + " proxy subscriber(s)");
         } catch (MatchProvisioner.ProvisionException e) {
+            if (metrics != null) metrics.onProvisionFailure();
             log.severe("[orchestration] could not provision match " + matchId + ": " + e.getMessage());
         } catch (IOException e) {
+            if (metrics != null) metrics.onProvisionFailure();
             log.severe("[orchestration] match " + matchId + " started but the route publish failed; reaping its "
                     + "container so it does not orphan: " + e.getMessage());
             if (instance != null) provisioner().shutdown(instance);
@@ -78,6 +140,8 @@ public final class OrchestrationService {
     /** Frees the background worker. Call from the plugin's onDisable. */
     public void close() {
         if (worker != null) worker.shutdownNow();
+        if (reaper != null) reaper.shutdownNow();
+        if (metrics != null) metrics.stop();
     }
 
     private synchronized MatchProvisioner provisioner() {

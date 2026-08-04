@@ -77,6 +77,8 @@ public final class TowerDefense extends JavaPlugin {
         getServer().getPluginManager().registerEvents(new WandListener(this), this);
         getServer().getPluginManager().registerEvents(new MobListener(this), this);
         getServer().getPluginManager().registerEvents(new WorldUnloadListener(this), this);
+        // Velocity plugin messaging channel, so a match-server can send finished players back to the lobby proxy.
+        getServer().getMessenger().registerOutgoingPluginChannel(this, "bungeecord:main");
 
         // Set up the lobby and game worlds
         this.gameManager.setupWorlds();
@@ -93,8 +95,11 @@ public final class TowerDefense extends JavaPlugin {
 
     @Override
     public void onDisable() {
-        if (this.gameManager != null && this.gameManager.getOrchestrationService() != null) {
-            this.gameManager.getOrchestrationService().close();
+        if (this.gameManager != null) {
+            this.gameManager.stopMatchServerMetrics();
+            if (this.gameManager.getOrchestrationService() != null) {
+                this.gameManager.getOrchestrationService().close();
+            }
         }
         if (this.mobManager != null) {
             this.mobManager.cleanup();

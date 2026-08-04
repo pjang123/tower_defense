@@ -45,7 +45,7 @@ ENV SERVER_DIR=/opt/td-server \
     MATCH_END_GRACE_SECONDS=15
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends bash curl jq ca-certificates \
+ && apt-get install -y --no-install-recommends bash curl jq ca-certificates docker.io \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR ${SERVER_DIR}
@@ -64,9 +64,14 @@ RUN set -eux; \
 
 # Server config tuned for one ephemeral match behind a Velocity proxy.
 COPY docker/match-server/server.properties ${SERVER_DIR}/server.properties
+# Bake the mob upgrades CSV into the server root where the plugin looks for it.
+COPY docker/match-server/mob_upgrades_polymorphic.csv ${SERVER_DIR}/mob_upgrades_polymorphic.csv
 
 # Inject the compiled plugin.
 COPY --from=build /tower-defense.jar ${SERVER_DIR}/plugins/Tower_Defense.jar
+
+# Bake the tower NBT structures into the image so match-server containers can build towers.
+COPY docker/match-server/plugin-data/structures ${SERVER_DIR}/plugins/Tower_Defense/structures
 
 # Helper scripts (maps are bind-mounted at runtime, not bundled into the image).
 COPY docker/match-server/match-watchdog.sh /opt/td/match-watchdog.sh

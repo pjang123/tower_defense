@@ -66,21 +66,21 @@ upgrades:
 # (the docker/match-server image) and publishes a route message on Redis so the Velocity proxy
 # transfers the players. Default off — the plugin keeps the classic single-server flow.
 orchestration:
-  enabled: false
+  enabled: true
   # Image tag built from docker/match-server/Dockerfile.
   match-image: "td-match:latest"
   # Host directory holding the map templates (GAME_WORLD_TEMPLATES/{SINGLE_PLAYER,MULTI_PLAYER}/...).
   # Bind-mounted read-only into each match container, so you can edit maps and drop them in without
   # rebuilding the image. Must be a path the Docker daemon can see; relative paths resolve from the
   # server's working directory.
-  maps-dir: "GAME_WORLD_TEMPLATES"
+  maps-dir: "/home/pjang/tower_defense/GAME_WORLD_TEMPLATES"
   # Shared secret for Velocity modern forwarding; must match the proxy's forwarding.secret.
   # Blank = standalone (no proxy forwarding).
-  velocity-secret: ""
+  velocity-secret: "changeme"
   # Seconds to wait for a freshly started match server to accept connections before giving up.
   boot-timeout-seconds: 120
   redis:
-    host: "127.0.0.1"
+    host: "redis"
     port: 6379
     # Leave blank for no AUTH.
     password: ""

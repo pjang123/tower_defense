@@ -1,0 +1,23 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: 'tower-defense-orchestration'
+    static_configs:
+      - targets: ['lobby:9091']
+
+  - job_name: 'match-servers'
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+    relabel_configs:
+      - source_labels: [__meta_docker_container_label_td_matchId]
+        regex: .+
+        action: keep
+      - source_labels: [__meta_docker_network_ip]
+        target_label: __address__
+        replacement: '${1}:9091'
+      - source_labels: [__meta_docker_container_label_td_matchId]
+        target_label: match_id
+      - source_labels: [__meta_docker_container_name]
+        target_label: container

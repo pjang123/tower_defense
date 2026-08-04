@@ -1550,6 +1550,7 @@ public class MobListener implements Listener {
     @EventHandler
     public void onPlayerQuit(org.bukkit.event.player.PlayerQuitEvent event) {
         plugin.getGameManager().handlePlayerDisconnect(event.getPlayer());
+        plugin.getGameManager().checkMatchServerAbandoned();
         org.bukkit.entity.Player player = event.getPlayer();
         if (player.getWorld().getName().equals("game_world")) {
             org.bukkit.Bukkit.getScheduler().runTaskLater(plugin, () -> {
@@ -1561,6 +1562,7 @@ public class MobListener implements Listener {
     @EventHandler
     public void onPlayerKick(org.bukkit.event.player.PlayerKickEvent event) {
         plugin.getGameManager().handlePlayerDisconnect(event.getPlayer());
+        plugin.getGameManager().checkMatchServerAbandoned();
     }
 
     @EventHandler
