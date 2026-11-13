@@ -21,6 +21,9 @@ import java.util.logging.Logger;
  * <p>Map templates are bind-mounted read-only from {@code mapsDir} on the host, so they can be
  * edited and dropped in without rebuilding the image. A Velocity forwarding secret, if supplied, is
  * passed as an env var the container's entrypoint turns into modern-forwarding config.
+ *
+ * <p><b>Containers publish no host ports.</b> They are reachable only by container name on the
+ * shared {@code td-net} bridge. See {@link #buildRunCommand} for why that matters.
  */
 public final class DockerMatchProvisioner implements MatchProvisioner {
 
@@ -44,9 +47,28 @@ public final class DockerMatchProvisioner implements MatchProvisioner {
         this.log = log;
     }
 
+    /**
+     * Match ids must be safe to use verbatim as a Docker container name, a label value, and an env
+     * var, because all three have to agree: the container name is how the proxy reaches the match,
+     * the label is how the reaper and Prometheus find it, and TD_MATCH_ID is what the container
+     * reports back in its lifecycle sentinel. Sanitising each site separately would let them drift
+     * apart, so the id is validated once here and then used as-is everywhere.
+     *
+     * <p>Today ids are always server-generated UUID prefixes, so this never trips. It is a guard
+     * against a future caller passing something user-influenced -- note that ProcessBuilder already
+     * rules out shell injection (no shell is involved), so this is about correctness and about
+     * values that could be read as docker flags, not about escaping.
+     */
+    private static final java.util.regex.Pattern SAFE_MATCH_ID =
+            java.util.regex.Pattern.compile("[A-Za-z0-9][A-Za-z0-9_.-]{0,62}");
+
     @Override
     public MatchInstance provision(MatchRequest request) throws ProvisionException {
-        String containerName = "td-match-" + dockerSafe(request.matchId());
+        if (request.matchId() == null || !SAFE_MATCH_ID.matcher(request.matchId()).matches()) {
+            throw new ProvisionException("refusing to provision: unsafe match id '" + request.matchId()
+                    + "' (must match " + SAFE_MATCH_ID.pattern() + ")");
+        }
+        String containerName = "td-match-" + request.matchId();
         String containerId = runDocker(buildRunCommand(request, containerName), "start container").trim();
         if (containerId.isEmpty()) {
             throw new ProvisionException("docker run returned no container id for " + containerName);
@@ -69,12 +91,17 @@ public final class DockerMatchProvisioner implements MatchProvisioner {
     }
 
     private List<String> buildRunCommand(MatchRequest request, String containerName) {
+        // SECURITY: no -P / -p here, deliberately. Match servers run online-mode=false and delegate
+        // authentication entirely to the proxy, so a client that can open a TCP connection straight to
+        // one can present any username/UUID it likes. Publishing the container's 25565 to a random
+        // host port would expose exactly that path, bypassing Velocity. Nothing needs it either: the
+        // lobby readiness-probes and the proxy connects by CONTAINER NAME over the shared td-net
+        // bridge, never via the host. The only port reachable from outside is the proxy's own 25565.
         List<String> cmd = new ArrayList<>(List.of(
-        "docker", "run", "-d",
-        "--name", containerName,
-        "--label", "td.matchId=" + request.matchId(),
-        "--network", "td-net",
-        "-P"));
+                "docker", "run", "-d",
+                "--name", containerName,
+                "--label", "td.matchId=" + request.matchId(),
+                "--network", "td-net"));
         // Maps are bind-mounted read-only so they can be edited on the host without rebuilding.
         if (mapsDir != null && !mapsDir.isBlank()) {
             cmd.add("-v");
@@ -102,12 +129,6 @@ public final class DockerMatchProvisioner implements MatchProvisioner {
         safeRemove(instance.containerId());
     }
 
-    /**
-     * Garbage-collects orphaned match containers: any container carrying our td.matchId label that has
-     * been running longer than maxAgeSeconds is force-removed. A healthy match either finishes (its
-     * in-container watchdog stops it on the ENDED sentinel) or is short-lived, so a long-running
-     * container is one that never got players or was abandoned mid-game. Returns the number reaped.
-     */
     /** Counts currently-running match containers (those carrying our td.matchId label). -1 on error. */
     public int countRunning() {
         try {
@@ -122,6 +143,12 @@ public final class DockerMatchProvisioner implements MatchProvisioner {
         }
     }
 
+    /**
+     * Garbage-collects orphaned match containers: any container carrying our td.matchId label that has
+     * been running longer than maxAgeSeconds is force-removed. A healthy match either finishes (its
+     * in-container watchdog stops it on the ENDED sentinel) or is short-lived, so a long-running
+     * container is one that never got players or was abandoned mid-game. Returns the number reaped.
+     */
     public int reapStale(long maxAgeSeconds) {
         int reaped = 0;
         try {
@@ -207,28 +234,4 @@ public final class DockerMatchProvisioner implements MatchProvisioner {
         }
     }
 
-    private static HostPort parseHostPort(String mapping) throws ProvisionException {
-        // `docker port` can print several lines (ipv4 + ipv6); take the first.
-        String first = mapping.lines().map(String::trim).filter(s -> !s.isEmpty()).findFirst().orElse("");
-        int idx = first.lastIndexOf(':');
-        if (idx < 0) throw new ProvisionException("unexpected `docker port` output: '" + mapping.trim() + "'");
-        String host = first.substring(0, idx);
-        // 0.0.0.0 / :: mean "all interfaces" and aren't routable; present as loopback to callers.
-        if (host.isEmpty() || host.equals("0.0.0.0") || host.equals("::") || host.equals("[::]")) {
-            host = "127.0.0.1";
-        }
-        try {
-            return new HostPort(host, Integer.parseInt(first.substring(idx + 1).trim()));
-        } catch (NumberFormatException e) {
-            throw new ProvisionException("could not parse port from `docker port` output: '" + mapping.trim() + "'", e);
-        }
-    }
-
-    /** Container names must match {@code [a-zA-Z0-9][a-zA-Z0-9_.-]+}; sanitise the match id for that use. */
-    private static String dockerSafe(String s) {
-        String cleaned = s.replaceAll("[^a-zA-Z0-9_.-]", "-");
-        return cleaned.isEmpty() ? "x" : cleaned;
-    }
-
-    private record HostPort(String host, int port) {}
 }

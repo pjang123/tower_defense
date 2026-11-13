@@ -58,11 +58,52 @@ public final class OrchestrationService {
     }
 
     /**
+     * Placeholder secrets that must never be accepted. Each one appears in documentation or example
+     * files somewhere public, so treating them as valid would mean shipping a server whose
+     * forwarding secret is common knowledge.
+     */
+    private static final java.util.Set<String> WEAK_SECRETS = java.util.Set.of(
+            "changeme", "change-me", "secret", "password", "default", "velocity", "todo");
+
+    /**
+     * Refuses to provision unless a real Velocity forwarding secret is configured.
+     *
+     * <p>Fails closed, deliberately. A match server runs {@code online-mode=false} and delegates all
+     * authentication to the proxy, so the forwarding secret is the entire basis for believing a
+     * connecting player is who they claim to be. Provisioning with it blank or set to a published
+     * placeholder would stand up a server that cannot distinguish a real player from an impostor --
+     * and would quietly corrupt player identity, which the stats pipeline depends on.
+     *
+     * <p>Logged once per attempt rather than throwing, so a misconfiguration surfaces as a clear
+     * operator message instead of a stack trace on the game thread. To run without a proxy at all,
+     * set {@code orchestration.enabled: false} and use the single-server flow.
+     */
+    private boolean forwardingSecretUsable() {
+        String s = velocitySecret == null ? "" : velocitySecret.trim();
+        if (s.isEmpty()) {
+            log.severe("[orchestration] REFUSING to provision: orchestration.velocity-secret is blank. "
+                    + "Match servers authenticate players only via the proxy's forwarding secret, so "
+                    + "starting one without it would accept forged identities. Generate one with "
+                    + "`openssl rand -base64 24` and set it in config.yml, Velocity's forwarding.secret, "
+                    + "and TD_VELOCITY_SECRET -- all three must match.");
+            return false;
+        }
+        if (WEAK_SECRETS.contains(s.toLowerCase(java.util.Locale.ROOT))) {
+            log.severe("[orchestration] REFUSING to provision: orchestration.velocity-secret is the "
+                    + "placeholder '" + s + "', which is published in this project's config and docs. "
+                    + "A known secret is no secret. Replace it with `openssl rand -base64 24`.");
+            return false;
+        }
+        return true;
+    }
+
+    /**
      * Asynchronously provisions a match server and publishes its route to the proxy. Returns
      * immediately; failures are logged, and a container that came up but couldn't be routed is reaped.
      */
     public void provisionAndRoute(String matchId, String mapId, boolean singlePlayer, List<UUID> players) {
         if (!enabled) return;
+        if (!forwardingSecretUsable()) return;
         ensureReaper();
         ensureMetrics();
         List<UUID> roster = List.copyOf(players);

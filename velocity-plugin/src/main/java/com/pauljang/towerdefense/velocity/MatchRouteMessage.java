@@ -44,8 +44,19 @@ public record MatchRouteMessage(String matchId, String host, int port, List<UUID
 
     /** Minimal recursive-descent JSON reader — just enough to parse the producer's output. */
     private static final class JsonReader {
+        /**
+         * Nesting cap. This parser consumes data off a Redis channel, i.e. input this process does
+         * not produce and cannot vouch for. Recursive descent with no limit turns a tiny payload
+         * like {@code [[[[...]]]]} into a StackOverflowError -- and StackOverflowError is an Error,
+         * not an Exception, so it sails past ordinary {@code catch (RuntimeException)} handling and
+         * kills the subscriber thread outright, silently disabling match routing until the proxy is
+         * restarted. A legitimate route message nests three levels deep, so 32 is ample.
+         */
+        private static final int MAX_DEPTH = 32;
+
         private final String s;
         private int i;
+        private int depth;
 
         JsonReader(String s) { this.s = s; }
 
@@ -54,13 +65,23 @@ public record MatchRouteMessage(String matchId, String host, int port, List<UUID
             if (i >= s.length()) throw err("unexpected end of input");
             char c = s.charAt(i);
             return switch (c) {
-                case '{' -> parseObject();
-                case '[' -> parseArray();
+                case '{' -> parseNested(this::parseObject);
+                case '[' -> parseNested(this::parseArray);
                 case '"' -> parseString();
                 case 't', 'f' -> parseBoolean();
                 case 'n' -> parseNull();
                 default -> parseNumber();
             };
+        }
+
+        /** Wraps a recursive step with depth accounting so nesting is bounded. */
+        private <T> T parseNested(java.util.function.Supplier<T> step) {
+            if (++depth > MAX_DEPTH) throw err("JSON nested deeper than " + MAX_DEPTH + " levels");
+            try {
+                return step.get();
+            } finally {
+                depth--;
+            }
         }
 
         private Map<String, Object> parseObject() {

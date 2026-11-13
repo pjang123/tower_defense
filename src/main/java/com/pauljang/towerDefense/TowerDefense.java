@@ -49,6 +49,32 @@ public final class TowerDefense extends JavaPlugin {
             saveConfig();
         }
 
+        // v2: scrub the published placeholder Velocity forwarding secret.
+        //
+        // The shipped default used to be the literal "changeme". Because saveDefaultConfig() never
+        // overwrites, every server created before this change still has it on disk -- and a secret
+        // whose value is printed in this repo's history authenticates nobody. Match servers run
+        // online-mode=false and trust that secret as proof a connection came from the proxy, so a
+        // known value means forgeable player identity.
+        //
+        // Blanking it rather than inventing a value is deliberate: OrchestrationService refuses to
+        // provision on a blank secret with an actionable message, which surfaces the problem to the
+        // operator instead of silently papering over it. Only the exact placeholder is touched, so a
+        // real secret already configured here is never disturbed.
+        if (getConfig().getInt("config-version", 0) < 2) {
+            String secret = getConfig().getString("orchestration.velocity-secret", "");
+            if (secret != null && secret.trim().equalsIgnoreCase("changeme")) {
+                getConfig().set("orchestration.velocity-secret", "");
+                getLogger().warning("Config migration: cleared the placeholder "
+                        + "orchestration.velocity-secret (\"changeme\"). It is published in this "
+                        + "project's source, so it provides no authentication. Set a real secret "
+                        + "(openssl rand -base64 24) in config.yml, Velocity's forwarding.secret, and "
+                        + "TD_VELOCITY_SECRET -- match provisioning is disabled until you do.");
+            }
+            getConfig().set("config-version", 2);
+            saveConfig();
+        }
+
         // Build the shared NamespacedKeys before any manager spawns mobs or reads PDC data.
         TDKeys.init(this);
 

@@ -5,8 +5,9 @@
   SEPARATE artifact from the Paper plugin: it depends on velocity-api, not paper-api, and runs on
   the proxy, not a game server. It is NOT part of the main build.
 
-  NOT COMPILE-VERIFIED in this repo's offline environment (no velocity-api in ~/.m2). Adjust the
-  velocity-api version to match your proxy, then `mvn -f velocity-plugin/pom.xml package`.
+  Compile-verified as of 2026-10-16 (velocity-api resolves from Maven Central when online; an
+  offline build still fails if it is not already in ~/.m2). Adjust the velocity-api version to
+  match your proxy, then `mvn -f velocity-plugin/pom.xml package`.
 -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"

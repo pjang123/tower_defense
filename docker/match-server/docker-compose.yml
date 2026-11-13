@@ -1,8 +1,33 @@
+# Port-publishing policy for this stack:
+#
+#   The ONLY port that belongs on a public interface is Velocity's 25565. Everything else is
+#   bound to 127.0.0.1, so it is reachable from the host itself (and therefore through an SSM
+#   port-forward tunnel) but never from the network.
+#
+#   This matters more than usual here because the lobby and match servers run online-mode=false
+#   and delegate authentication to the proxy -- any port that reaches a backend DIRECTLY bypasses
+#   that authentication. "0.0.0.0:25566->25565" is not an admin convenience, it is an unauthenticated
+#   route into the lobby. Match containers publish no ports at all (see DockerMatchProvisioner).
+#
+#   Reach the loopback-bound services with, e.g.:
+#     aws ssm start-session --target <id> --document-name AWS-StartPortForwardingSession \
+#       --parameters '{"portNumber":["3000"],"localPortNumber":["3000"]}'
+
 services:
 
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    # No ports: Redis is reachable only from other containers on td-net, never from the host or
+    # the network. That is load-bearing: the route channel is what tells the proxy where to send
+    # players, so publish access to Redis is equivalent to being able to redirect players. The
+    # proxy additionally validates every route message's destination (see TdRouterPlugin).
+    #
+    # To require a password as well (recommended once the plugin reads it from the environment --
+    # today the lobby takes it from orchestration.redis.password in config.yml, so all three sides
+    # must be changed together):
+    #   command: ["redis-server", "--requirepass", "${TD_REDIS_PASSWORD:?set TD_REDIS_PASSWORD}"]
+    #   and set TD_REDIS_PASSWORD on both velocity and lobby below.
     networks:
       - td-net
 
@@ -31,14 +56,30 @@ services:
     volumes:
       - ./lobby-data/server:/opt/td-server
       - ../../GAME_WORLD_TEMPLATES:/opt/td-server/GAME_WORLD_TEMPLATES:ro
+      # ACCEPTED RISK, not an oversight: access to the Docker socket is equivalent to root on the
+      # host (you can start a privileged container that mounts /). The lobby genuinely needs it --
+      # provisioning match containers is its job -- so this is the architecture's cost, and it is
+      # the strongest argument for keeping the lobby's own attack surface minimal.
+      #
+      # Mitigations that would actually help, in order of value:
+      #   1. a socket proxy (e.g. tecnativa/docker-socket-proxy) exposing ONLY the container
+      #      create/start/list/remove endpoints this plugin calls, instead of the whole API;
+      #   2. rootless Docker;
+      #   3. running Paper as a non-root user inside the container.
+      # Note ":ro" would be security theatre on a socket -- it blocks nothing, since the Docker API
+      # is request/response over the socket rather than file writes.
       - /var/run/docker.sock:/var/run/docker.sock
     environment:
       - TD_REDIS_HOST=redis
       - TD_REDIS_PORT=6379
-      - TD_VELOCITY_SECRET=8wVKD9Kn6NFc
+      # Must match the plugin's orchestration.velocity-secret and Velocity's forwarding.secret.
+      - TD_VELOCITY_SECRET=${TD_VELOCITY_SECRET:?set TD_VELOCITY_SECRET in docker/match-server/.env}
     ports:
-      - "25566:25565"
-      - "9091:9091"
+      # Loopback-only. 25565 inside the lobby is an online-mode=false Paper server; exposing it on
+      # a public interface would let a client reach it directly and claim any identity, bypassing
+      # the proxy entirely. 9091 is the unauthenticated Prometheus exporter.
+      - "127.0.0.1:25566:25565"
+      - "127.0.0.1:9091:9091"
     depends_on:
       - redis
       - velocity
@@ -57,7 +98,9 @@ services:
       - prometheus-data:/prometheus
       - /var/run/docker.sock:/var/run/docker.sock
     ports:
-      - "9090:9090"
+      # Loopback-only: Prometheus has no authentication and its API exposes the full target list,
+      # config, and metric history to anyone who can reach it.
+      - "127.0.0.1:9090:9090"
     depends_on:
       - lobby
     networks:
@@ -67,14 +110,16 @@ services:
     image: grafana/grafana:latest
     restart: unless-stopped
     environment:
-      - GF_SECURITY_ADMIN_USER=admin
-      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_SECURITY_ADMIN_USER=${GF_ADMIN_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GF_ADMIN_PASSWORD:?set GF_ADMIN_PASSWORD in docker/match-server/.env}
       - GF_USERS_ALLOW_SIGN_UP=false
     volumes:
       - grafana-data:/var/lib/grafana
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
     ports:
-      - "3000:3000"
+      # Loopback-only: a public Grafana login page is a credential-stuffing target for no benefit
+      # when one operator needs occasional access. Reach it over an SSM port-forward instead.
+      - "127.0.0.1:3000:3000"
     depends_on:
       - prometheus
     networks:

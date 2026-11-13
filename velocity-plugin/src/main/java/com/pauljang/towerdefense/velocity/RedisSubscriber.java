@@ -91,10 +91,22 @@ public final class RedisSubscriber {
         if (!(reply instanceof List<?> arr) || arr.size() < 3) return;
         if (!"message".equals(arr.get(0))) return; // ignore subscribe confirmations, etc.
         if (!(arr.get(2) instanceof String json)) return;
+        // Catch Throwable, not RuntimeException. This is the one place untrusted bytes are turned
+        // into objects, and it runs on the only thread that delivers routes: anything that escapes
+        // here kills that thread and silently disables match routing for the life of the proxy.
+        // StackOverflowError from pathological nesting is the concrete case (the parser also caps
+        // depth now, which is the real fix -- this is the backstop). Errors that genuinely mean the
+        // JVM is unrecoverable are rethrown rather than swallowed.
+        // NOTE: StackOverflowError is itself a VirtualMachineError, so it must NOT be lumped in with
+        // "unrecoverable VM errors and rethrow" -- the stack unwinds and the thread is fine. Only
+        // OutOfMemoryError is genuinely not ours to absorb.
         try {
             onMessage.accept(MatchRouteMessage.fromJson(json));
-        } catch (RuntimeException e) {
-            logger.warn("[td-router] ignoring malformed route message: {}", e.getMessage());
+        } catch (OutOfMemoryError e) {
+            throw e;
+        } catch (Throwable t) {
+            logger.warn("[td-router] ignoring bad route message: {}: {}",
+                    t.getClass().getSimpleName(), t.getMessage());
         }
     }
 

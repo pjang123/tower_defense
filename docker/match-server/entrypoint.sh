@@ -32,17 +32,40 @@ if [ -z "$(ls -A "${TEMPLATE_ROOT}" 2>/dev/null || true)" ]; then
        "'-v <host>/GAME_WORLD_TEMPLATES:${TEMPLATE_ROOT}:ro'." >&2
 fi
 
+# SECURITY GATE: a match server runs online-mode=false (see server.properties) and delegates all
+# player authentication to the proxy. The forwarding secret is therefore the only thing separating
+# "authenticated player relayed by Velocity" from "anyone who can open a socket". Running a MATCH
+# container without it means any connection is accepted as whatever identity it claims.
+#
+# So: in match-server mode (TD_MATCH_ID set, i.e. provisioned by the orchestrator) a missing secret
+# is fatal, not a warning. Refusing to boot is strictly better than booting an unauthenticated
+# server and logging about it -- a warning scrolls past, an open server does not fix itself.
+#
+# Standalone/lobby use (no TD_MATCH_ID) keeps the old permissive behaviour, since that path is not
+# a proxied ephemeral match server.
+if [ -n "${TD_MATCH_ID:-}" ] && [ -z "${TD_VELOCITY_SECRET:-}" ]; then
+  echo "[entrypoint] FATAL: TD_MATCH_ID is set (match-server mode) but TD_VELOCITY_SECRET is empty." >&2
+  echo "[entrypoint] This server runs online-mode=false and would accept forged player identities." >&2
+  echo "[entrypoint] Set TD_VELOCITY_SECRET to the same value as Velocity's forwarding.secret." >&2
+  exit 78  # EX_CONFIG
+fi
+
 # Velocity modern forwarding: only when a secret is supplied (otherwise the server runs standalone).
 # A partial paper-global.yml is fine — Paper backfills the remaining keys with defaults on load.
 if [ -n "${TD_VELOCITY_SECRET:-}" ]; then
   mkdir -p "${SERVER_DIR}/config"
+  # The secret is single-quoted so a value containing YAML metacharacters (:, #, *, &, a leading
+  # digit...) is read as a literal string rather than reinterpreted as YAML syntax. Any embedded
+  # single quote is doubled, which is YAML's own escape for single-quoted scalars.
+  _td_secret_yaml="${TD_VELOCITY_SECRET//\'/\'\'}"
   cat > "${SERVER_DIR}/config/paper-global.yml" <<EOF
 proxies:
   velocity:
     enabled: true
     online-mode: true
-    secret: ${TD_VELOCITY_SECRET}
+    secret: '${_td_secret_yaml}'
 EOF
+  unset _td_secret_yaml
   echo "[entrypoint] Velocity modern forwarding enabled (secret supplied)." >&2
 fi
 

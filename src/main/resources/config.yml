@@ -1,6 +1,6 @@
 # Bumped when a shipped default changes so existing servers pick up the new value once.
 # (Bukkit never overwrites an existing config.yml, so the plugin migrates on enable.)
-config-version: 1
+config-version: 2
 
 # Global game settings
 game:
@@ -74,9 +74,20 @@ orchestration:
   # rebuilding the image. Must be a path the Docker daemon can see; relative paths resolve from the
   # server's working directory.
   maps-dir: "/home/pjang/tower_defense/GAME_WORLD_TEMPLATES"
-  # Shared secret for Velocity modern forwarding; must match the proxy's forwarding.secret.
-  # Blank = standalone (no proxy forwarding).
-  velocity-secret: "changeme"
+  # Shared secret for Velocity modern forwarding. MUST be identical in three places:
+  #   1. here (forwarded to each match container as TD_VELOCITY_SECRET)
+  #   2. Velocity's forwarding.secret
+  #   3. the lobby container's own TD_VELOCITY_SECRET (docker/match-server/.env)
+  #
+  # SECURITY: this is a real credential, not a formality. Match servers run online-mode=false and
+  # trust the proxy for authentication, so this secret is the only thing proving a connection came
+  # from Velocity. Anyone who knows it can present themselves as any player, which also means it is
+  # what keeps player identity (and therefore stats) trustworthy.
+  #
+  # Ships BLANK on purpose. A placeholder like "changeme" is worse than empty: it enables forwarding
+  # with a value that is published in this repo for anyone to read. Orchestration refuses to
+  # provision until a real secret is set -- generate one with:  openssl rand -base64 24
+  velocity-secret: ""
   # Seconds to wait for a freshly started match server to accept connections before giving up.
   boot-timeout-seconds: 120
   redis:
