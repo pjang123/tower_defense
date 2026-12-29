@@ -1,5 +1,6 @@
 package com.pauljang.towerDefense.entities;
 
+import com.pauljang.towerDefense.core.GameClock;
 import com.pauljang.towerDefense.TowerDefense;
 import com.pauljang.towerDefense.TDKeys;
 import org.bukkit.ChatColor;
@@ -40,6 +41,8 @@ public class MobManager {
     // Per-player queue tracks the exact tier of each queued mob: chain -> (tier -> count).
     // This preserves mixed-tier waves (e.g. five Lvl 1 Zombies plus one Lvl 5 Zombie).
     private final Map<UUID, Map<String, Map<Integer, Integer>>> playerQueues = new HashMap<>();
+
+    private boolean warnedHealthCap = false;
 
     public MobManager(TowerDefense plugin) {
         this.plugin = plugin;
@@ -329,13 +332,19 @@ public class MobManager {
         }
 
         // Set max health modifier
-        // Paper 1.21 enforces a hard 1024 ceiling on setHealth() regardless of attribute base value,
+        // The server caps max health at attributes.overrides in config/paper-global.yml (1024 by default),
         // so clamp to the attribute's effective value to avoid IllegalArgumentException.
         if (maxHealth > 0) {
             org.bukkit.attribute.AttributeInstance maxHealthAttr = entity.getAttribute(Attribute.MAX_HEALTH);
             if (maxHealthAttr != null) {
                 maxHealthAttr.setBaseValue(maxHealth);
                 entity.setHealth(Math.min(maxHealth, maxHealthAttr.getValue()));
+                if (maxHealthAttr.getValue() < maxHealth && !warnedHealthCap) {
+                    warnedHealthCap = true;
+                    plugin.getLogger().warning("Mob health is capped at " + (int) maxHealthAttr.getValue()
+                            + " by this server, so high-tier mobs are weaker than configured. Set "
+                            + "attributes.overrides.minecraft:max_health.max to 100000 in config/paper-global.yml and restart.");
+                }
             }
         }
 
@@ -392,8 +401,8 @@ public class MobManager {
         boolean freezeImmune = profile.getImmunities().contains("ICE");
         boolean prismarineImmune = profile.getImmunities().contains("SLOW");
 
-        // Kill gold reward = 20% of spawn price, minimum 2 (buffed from 10%/1 to reward defending).
-        int killGold = Math.max(2, (int) (profile.getPrice() / 5.0));
+        // Kill gold reward = economy.kill-gold-percent of the spawn price (20 by default), minimum 2.
+        int killGold = Math.max(2, (int) (profile.getPrice() * plugin.getConfig().getDouble("economy.kill-gold-percent", 20) / 100.0));
         // XP awarded to the sender, buffed 50% over the base CSV payout.
         int xpReward = Math.max(1, (int) Math.round(profile.getExpReward() * 1.5));
 
@@ -410,12 +419,15 @@ public class MobManager {
 
         // Armageddon mode buffs every player-sent mob with +25% health and movement speed.
         double armageddonMult = match.isArmageddonActive() ? 1.25 : 1.0;
+        // Their health can also keep growing, so that Armageddon always ends the match.
+        double armageddonGrowth = Math.min(20, Math.pow(1 + plugin.getConfig().getDouble("game.armageddon-mob-growth", 0) / 100.0,
+                match.getArmageddonMinutes()));
 
         // Pass immuneToSlow=false here so spawnMob doesn't blanket-set both immunity keys; we set the
         // freeze and slow keys independently below. (spawnMob still applies the temporary SLOW_SHIELD
         // sabotage blanket immunity on its own.)
         Mob entity = spawnMob(match, arena, profile.getEntityType(), profile.getSpeed() * armageddonMult,
-                profile.getHp() * armageddonMult, 0.0, false, fireImmune, killGold, xpReward, presetKey);
+                profile.getHp() * armageddonMult * armageddonGrowth, 0.0, false, fireImmune, killGold, xpReward, presetKey);
         if (entity == null) return;
 
         // Apply the decoupled immunities: ICE -> Ice Tower/Freeze proof, SLOW -> Prismarine proof.
@@ -671,11 +683,11 @@ public class MobManager {
         }
         if (tdMob == null || match == null) return;
         if (tdMob.getVexGeneration() >= VEX_MAX_GENERATION) return;
-        if (System.currentTimeMillis() - tdMob.getLastVexSplit() < 500L) return;
+        if (GameClock.now() - tdMob.getLastVexSplit() < 10L) return;
 
         int newGen = tdMob.getVexGeneration() + 1;
         tdMob.setVexGeneration(newGen);
-        tdMob.setLastVexSplit(System.currentTimeMillis());
+        tdMob.setLastVexSplit(GameClock.now());
         spawnVexChild(match, tdMob, newGen);
 
         if (mob.getWorld() != null) {
@@ -748,7 +760,7 @@ public class MobManager {
     private static final double EVOKER_SHIELD_RADIUS = 1.7;
     // Vertical offset of each (now full-size) shield stand so its held shield sits at the evoker's body.
     private static final double EVOKER_SHIELD_Y = -0.3;
-    private static final long EVOKER_SHIELD_RESPAWN_MS = 60_000L;
+    private static final long EVOKER_SHIELD_RESPAWN_TICKS = GameClock.seconds(60);
 
     /** Spawns the ring of invisible, shield-holding armor stands around an evoker (clearing any prior ring). */
     public void spawnEvokerShieldRing(TDMob evoker) {
@@ -796,7 +808,7 @@ public class MobManager {
     /** Shatters the shield: zeroes its HP, despawns the ring, and schedules a full resummon in 60s. */
     public void breakEvokerShield(TDMob evoker) {
         evoker.setShieldHp(0.0);
-        evoker.setShieldRespawnAt(System.currentTimeMillis() + EVOKER_SHIELD_RESPAWN_MS);
+        evoker.setShieldRespawnAt(GameClock.now() + EVOKER_SHIELD_RESPAWN_TICKS);
         org.bukkit.entity.Mob entity = evoker.getEntity();
         if (entity != null && entity.getWorld() != null) {
             entity.getWorld().playSound(entity.getLocation(), org.bukkit.Sound.ITEM_SHIELD_BREAK, 1.2f, 0.8f);
@@ -828,7 +840,7 @@ public class MobManager {
                 entity.getWorld().spawnParticle(org.bukkit.Particle.ENCHANT,
                         base.clone().add(0, 1, 0), 6, EVOKER_SHIELD_RADIUS * 0.6, 0.4, EVOKER_SHIELD_RADIUS * 0.6, 0.0);
             }
-        } else if (evoker.getShieldRespawnAt() > 0 && System.currentTimeMillis() >= evoker.getShieldRespawnAt()) {
+        } else if (evoker.getShieldRespawnAt() > 0 && GameClock.now() >= evoker.getShieldRespawnAt()) {
             evoker.setShieldHp(evoker.getShieldMaxHp());
             evoker.setShieldRespawnAt(0L);
             spawnEvokerShieldRing(evoker);
@@ -881,7 +893,7 @@ public class MobManager {
             org.bukkit.NamespacedKey poisonedUntilKey = TDKeys.POISONED_UNTIL;
             if (mob.getPersistentDataContainer().has(poisonedUntilKey, PersistentDataType.LONG)) {
                 long poisonUntil = mob.getPersistentDataContainer().get(poisonedUntilKey, PersistentDataType.LONG);
-                if (System.currentTimeMillis() < poisonUntil) poisoned = true;
+                if (GameClock.now() < poisonUntil) poisoned = true;
             }
         }
         if (poisoned) {
@@ -893,7 +905,7 @@ public class MobManager {
         boolean isFrozen = false;
         if (mob.getPersistentDataContainer().has(frozenKey, PersistentDataType.LONG)) {
             long freezeEnd = mob.getPersistentDataContainer().get(frozenKey, PersistentDataType.LONG);
-            if (System.currentTimeMillis() < freezeEnd) {
+            if (GameClock.now() < freezeEnd) {
                 status.append(" ").append(org.bukkit.ChatColor.AQUA).append("❄");
                 isFrozen = true;
             }
@@ -906,7 +918,7 @@ public class MobManager {
         org.bukkit.NamespacedKey vulnKey = TDKeys.VULNERABLE_UNTIL;
         if (mob.getPersistentDataContainer().has(vulnKey, PersistentDataType.LONG)) {
             long vulnUntil = mob.getPersistentDataContainer().get(vulnKey, PersistentDataType.LONG);
-            if (System.currentTimeMillis() < vulnUntil) {
+            if (GameClock.now() < vulnUntil) {
                 status.append(" ").append(org.bukkit.ChatColor.LIGHT_PURPLE).append("💔");
             }
         }
@@ -978,7 +990,7 @@ public class MobManager {
                         org.bukkit.NamespacedKey poisonedUntilKey = TDKeys.POISONED_UNTIL;
                         if (mob.getEntity().getPersistentDataContainer().has(poisonedUntilKey, org.bukkit.persistence.PersistentDataType.LONG)) {
                             long poisonUntil = mob.getEntity().getPersistentDataContainer().get(poisonedUntilKey, org.bukkit.persistence.PersistentDataType.LONG);
-                            if (System.currentTimeMillis() < poisonUntil) {
+                            if (GameClock.now() < poisonUntil) {
                                 if (tickCounter % 20 == 0) {
                                     double pdmg = mob.getEntity().getPersistentDataContainer().getOrDefault(
                                             TDKeys.POISON_DAMAGE,
@@ -1112,7 +1124,7 @@ public class MobManager {
         org.bukkit.NamespacedKey freezeUntilKey = TDKeys.FROZEN_UNTIL;
         if (mob.getEntity().getPersistentDataContainer().has(freezeUntilKey, org.bukkit.persistence.PersistentDataType.LONG)) {
             long frozenUntil = mob.getEntity().getPersistentDataContainer().get(freezeUntilKey, org.bukkit.persistence.PersistentDataType.LONG);
-            if (System.currentTimeMillis() < frozenUntil) {
+            if (GameClock.now() < frozenUntil) {
                 isFrozen = true;
             }
         }
@@ -1140,7 +1152,7 @@ public class MobManager {
                     // Attack logic: damage castle every 40 ticks
                     if (currentTick - mob.getLastAttackTick() >= 40) {
                         mob.setLastAttackTick(currentTick);
-                        plugin.getGameManager().damageCastle(match, mobArena, 1);
+                        hitCastle(match, mobArena, 1, mob);
                         mob.getEntity().swingMainHand();
                         for (org.bukkit.entity.Player p : org.bukkit.Bukkit.getOnlinePlayers()) {
                             if (mobArena.equals(plugin.getGameManager().getPlayerArena(p.getUniqueId()))) {
@@ -1233,7 +1245,7 @@ public class MobManager {
                 Location loc = mob.getEntity().getLocation();
                 loc.getWorld().spawnParticle(org.bukkit.Particle.EXPLOSION, loc, 1);
                 loc.getWorld().playSound(loc, org.bukkit.Sound.ENTITY_GENERIC_EXPLODE, 1.0f, 1.0f);
-                plugin.getGameManager().damageCastle(match, mobArena, getCastleDamage(mob.getEntity()));
+                hitCastle(match, mobArena, getCastleDamage(mob.getEntity()), mob);
 
                 org.bukkit.entity.Entity creeperVehicle = mob.getEntity().getVehicle();
                 if (creeperVehicle != null) creeperVehicle.remove();
@@ -1253,10 +1265,10 @@ public class MobManager {
             }
 
             // Attack the castle once every 1.5 seconds with a visual/audio cue.
-            long now = System.currentTimeMillis();
-            if (now - mob.getLastCastleAttackTime() >= 1500L) {
+            long now = GameClock.now();
+            if (now - mob.getLastCastleAttackTime() >= 30L) {
                 mob.setLastCastleAttackTime(now);
-                plugin.getGameManager().damageCastle(match, mobArena, getCastleDamage(mob.getEntity()));
+                hitCastle(match, mobArena, getCastleDamage(mob.getEntity()), mob);
                 mob.getEntity().getWorld().playSound(mob.getEntity().getLocation(),
                         org.bukkit.Sound.ENTITY_ZOMBIE_ATTACK_WOODEN_DOOR, 1.0f, 0.8f);
                 mob.getEntity().swingMainHand();
@@ -1579,6 +1591,12 @@ public class MobManager {
         Match match = plugin.getGameManager().getPlayerMatch(uuid);
         if (match == null) return;
 
+        List<Map<String, Object>> sent = new ArrayList<>();
+        queue.forEach((chain, tiers) -> tiers.forEach((tier, count) -> {
+            if (count > 0) sent.add(Map.of("mob", chain, "tier", tier, "count", count));
+        }));
+        plugin.getGameManager().logPlayerAction(uuid, "mob_send", "target_arena", targetArena, "mobs", sent);
+
         // Spawn mobs spaced 20 ticks (1.0s) apart to space out the wave
         new BukkitRunnable() {
             int index = 0;
@@ -1734,7 +1752,7 @@ public class MobManager {
             lore.add(ChatColor.GOLD + "EXP Payout: " + ChatColor.LIGHT_PURPLE + profile.getExpReward() + " XP");
             lore.add("");
             lore.add(ChatColor.DARK_GRAY + "HP: " + ChatColor.WHITE + (int) profile.getHp()
-                    + "  Dmg: " + ChatColor.WHITE + profile.getDamage());
+                    + "  Dmg: " + ChatColor.WHITE + Math.round(profile.getDamage() * mobDamageMultiplier() * 100) / 100.0);
             lore.add(ChatColor.DARK_GRAY + "Speed: " + ChatColor.WHITE
                     + String.format("%.1f", profile.getSpeed()) + " Blocks/sec");
             if (!profile.getImmunities().isEmpty()) {
@@ -1833,9 +1851,10 @@ public class MobManager {
         String mech = profile.getSpecialMechanics();
         if (mech != null && !mech.isEmpty() && !mech.equals("None")) {
             List<String> explain = new ArrayList<>();
+            if (profile.getEntityType() == EntityType.BREEZE) explain.add(ChatColor.GRAY + "- Deflects all shots from Archer and Gatling Towers");
             if (mech.contains("Heals other mobs")) explain.add(ChatColor.GRAY + "- Heals nearby allied mobs for 5 HP every 30 seconds (cannot heal itself)");
             if (mech.contains("Teleport Dodge")) explain.add(ChatColor.GRAY + "- 30% chance to dodge an attack and teleport");
-            if (mech.contains("Deflects Projectiles") || mech.contains("High Deflection") || mech.contains("High Dodge Chance"))
+            if (mech.contains("High Dodge Chance"))
                 explain.add(ChatColor.GRAY + "- Frequently deflects or dodges projectiles");
             if (mech.contains("Flying")) explain.add(ChatColor.GRAY + "- Hovers above the track");
             if (mech.contains("Splits") && mech.contains("on death")) explain.add(ChatColor.GRAY + "- Splits into smaller slimes on death");
@@ -1859,7 +1878,7 @@ public class MobManager {
 
         // Raw static stats from the profile (no cross-tier comparisons).
         lore.add(ChatColor.RED + "HP: " + ChatColor.WHITE + (int) profile.getHp());
-        lore.add(ChatColor.DARK_RED + "Damage: " + ChatColor.WHITE + profile.getDamage());
+        lore.add(ChatColor.DARK_RED + "Damage: " + ChatColor.WHITE + Math.round(profile.getDamage() * mobDamageMultiplier() * 100) / 100.0);
         lore.add(ChatColor.GREEN + "Speed: " + ChatColor.WHITE
                 + String.format("%.1f", profile.getSpeed()) + " Blocks/sec");
         lore.add(ChatColor.LIGHT_PURPLE + "EXP Payout: " + ChatColor.WHITE + profile.getExpReward());
@@ -1903,5 +1922,18 @@ public class MobManager {
             item.setItemMeta(meta);
         }
         return item;
+    }
+
+    private double mobDamageMultiplier() {
+        return plugin.getConfig().getDouble("combat.mob-damage-multiplier", 1.0);
+    }
+
+    private void hitCastle(Match match, String arena, int damage, TDMob mob) {
+        int whole = match.wholeCastleDamage(arena, damage * mobDamageMultiplier());
+        if (whole > 0) plugin.getGameManager().damageCastle(match, arena, whole, presetOf(mob));
+    }
+
+    private static String presetOf(TDMob mob) {
+        return mob.getEntity().getPersistentDataContainer().get(TDKeys.PRESET, PersistentDataType.STRING);
     }
 }

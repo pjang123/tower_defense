@@ -23,7 +23,7 @@ public class TDMob {
     private final Location finalOffsetWaypoint;
     private boolean settledAtEnd = false; // true once the mob has walked to its fan-out spot at the end
     private int endFanTicks = 0; // ticks spent trying to reach the fan-out spot (settle timeout safety net)
-    private long teleportedUntil = 0; // Timestamp to pause movement after Chorus teleport
+    private long teleportedUntil = 0; // Tick until which to pause movement after Chorus teleport
 
     // Vex splitting: generation 0 = original. A vex splits (spawning one copy and incrementing both to
     // the next generation) when slowed/frozen/teleported, capped at generation 4 so a lineage tops out
@@ -208,7 +208,7 @@ public class TDMob {
     }
 
     public boolean isTeleported() {
-        return System.currentTimeMillis() < teleportedUntil;
+        return com.pauljang.towerDefense.core.GameClock.now() < teleportedUntil;
     }
 
     // --- Vex splitting ---

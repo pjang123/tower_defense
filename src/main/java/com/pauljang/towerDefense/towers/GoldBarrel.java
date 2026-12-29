@@ -17,11 +17,11 @@ class GoldBarrel {
     final long spawnTick;    // ticker tick this barrel was created on
     final long despawnTick;  // ticker tick to remove it on (0 = never despawns)
     final long autoCollectTick; // ticker tick the tower auto-collects it (0 = manual only)
-    final long spawnMillis;  // wall-clock spawn time, used to detect left-click attacks after spawn
+    final long spawnGameTime;  // world game time at spawn (what Interaction timestamps use), used to detect left-click attacks after spawn
     boolean warned;          // true once the "despawning soon" urgency cue has fired
 
     GoldBarrel(BlockDisplay display, Interaction interaction, int gold, boolean gambling,
-               long spawnTick, long despawnTick, long autoCollectTick, long spawnMillis) {
+               long spawnTick, long despawnTick, long autoCollectTick, long spawnGameTime) {
         this.display = display;
         this.interaction = interaction;
         this.gold = gold;
@@ -29,7 +29,7 @@ class GoldBarrel {
         this.spawnTick = spawnTick;
         this.despawnTick = despawnTick;
         this.autoCollectTick = autoCollectTick;
-        this.spawnMillis = spawnMillis;
+        this.spawnGameTime = spawnGameTime;
     }
 
     boolean isValid() {

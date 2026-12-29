@@ -40,7 +40,7 @@ Witch,3,WITCH,273,1.0,1176,1.2,42,None,None,None,Heals other mobs
 Witch,4,WITCH,300,1.5,1646,1.2,43,None,None,None,Heals other mobs
 Witch,5,WITCH,330,2.0,2304,0.9,45,None,None,None,Heals other mobs
 Slime,1,SLIME,2250,1.0,1600,1.2,150,None,None,None,Splits 1x on death
-Slime,2,SLIME,1500,1.5,1760,1.2,157,None,None,None,Splits 2x on death
+Slime,2,SLIME,2700,1.5,1760,1.2,157,None,None,None,Splits 2x on death
 Slime,3,SLIME,3240,2.0,1936,1.2,165,None,None,None,Splits 3x on death
 Slime,4,MAGMA_CUBE,3888,2.5,2130,0.9,174,"FIRE",None,None,Splits 4x on death
 Slime,5,MAGMA_CUBE,4665,3.0,2342,0.9,183,"FIRE",None,None,Splits 5x on death

@@ -42,7 +42,6 @@ public class GameManager {
     private final Map<UUID, Map<String, java.util.Set<Integer>>> playerUnlockedTiers = new HashMap<>();
 
     private GameState currentState = null;
-    private long matchStartTime = 0L;
 
     private int maxCastleHealth = 1000;
     private int matchSize = 8;
@@ -83,15 +82,14 @@ public class GameManager {
     // Last time the player cast ANY spell, used to enforce a global 0.5s anti-spam cooldown.
     private final Map<UUID, Long> lastAnySpellCast = new HashMap<>();
 
-    // Cooldown windows (ms): global anti-spam between any spells, and the long Freeze-specific cooldown.
-    private static final long GLOBAL_SPELL_COOLDOWN_MS = 500L;
-    private static final long SPELL_PRICE_RESET_MS = 10000L;
-    private static final long FREEZE_COOLDOWN_MS = 30000L;
+    // Cooldown windows (ticks): global anti-spam between any spells, and the long Freeze-specific cooldown.
+    private static final long GLOBAL_SPELL_COOLDOWN_TICKS = 10L;
+    private static final long SPELL_PRICE_RESET_TICKS = GameClock.seconds(10);
+    private static final long FREEZE_COOLDOWN_TICKS = GameClock.seconds(30);
 
-    // Armageddon mode: triggers this many seconds into a match, with a chat countdown beginning
+    // Armageddon mode: triggers game.armageddon-minutes into a match, with a chat countdown beginning
     // ARMAGEDDON_WARN_SECONDS earlier. Countdown announcements fire as each of these thresholds
     // (seconds-remaining) is crossed.
-    private static final long ARMAGEDDON_DELAY_SECONDS = 30 * 60;
     private static final long ARMAGEDDON_WARN_SECONDS = 5 * 60;
     private static final long[] ARMAGEDDON_COUNTDOWN_THRESHOLDS = {300, 240, 180, 120, 60, 30, 10, 5, 4, 3, 2, 1};
     private final java.util.Random random = new java.util.Random();
@@ -144,6 +142,11 @@ public class GameManager {
                     + ") to a container for " + playerIds.size() + " player(s)");
             orchestration.provisionAndRoute(matchId, mapData.getId(), mapData.isSinglePlayer(), playerIds);
             return;
+        }
+        // Finished matches linger so players can read their stats. Tear them down before loading a new
+        // one: the plots/waypoints/HUD are shared, so a late teardown would wipe the new match's copy.
+        for (Match old : new ArrayList<>(activeMatches.values())) {
+            if (finishedMatches.contains(old.getMatchId())) endMatch(old);
         }
         Match match = new Match(plugin, mapData);
         // Set before any addPlayer call so starting gold is scaled for the chosen difficulty.
@@ -313,10 +316,27 @@ public class GameManager {
             p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_PLING, 1.0f, 1.0f);
         }
 
+        // Someone left during the map vote or world load: don't start a versus match with one side empty.
+        // (An admin /td forcestart with a single queued player is still allowed.)
+        if (!mapData.isSinglePlayer() && playerIds.size() > 1 && !match.getPlayers().isEmpty()
+                && new java.util.HashSet<>(match.getPlayerArenas().values()).size() < 2) {
+            for (UUID id : match.getPlayers()) {
+                Player p = Bukkit.getPlayer(id);
+                if (p != null) p.sendMessage(ChatColor.RED + "Your opponent left before the match started. Match cancelled.");
+            }
+            endMatch(match);
+            return;
+        }
+
         // Countdown
         final int[] countdown = {5};
         org.bukkit.scheduler.BukkitTask[] countdownTask = new org.bukkit.scheduler.BukkitTask[1];
         countdownTask[0] = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+            // Forfeited or abandoned during the countdown: don't bring a finished match back to life.
+            if (finishedMatches.contains(match.getMatchId()) || tornDownMatches.contains(match.getMatchId())) {
+                countdownTask[0].cancel();
+                return;
+            }
             countdown[0]--;
             if (countdown[0] > 0) {
                 for (UUID id : playerIds) {
@@ -366,9 +386,11 @@ public class GameManager {
 
                 // 10-second build-phase grace: players are in the map and can place towers, but cannot
                 // send mobs, and the wave/Armageddon clocks don't start ticking until it ends. We leave
-                // startTimeMillis at 0 for now so tickArmageddon stays dormant during the grace window.
-                final long graceMs = 10_000L;
-                match.setGraceUntil(System.currentTimeMillis() + graceMs);
+                // startTick at 0 for now so tickArmageddon stays dormant during the grace window.
+                final long graceTicks = GameClock.seconds(10);
+                match.setGraceUntil(GameClock.now() + graceTicks);
+
+                MatchLog.start(plugin, match);
 
                 // Show the castle HUD now the match is live. The new per-match startMatch flow never
                 // called these (only the legacy handleGameStart did), so the boss bar and castle
@@ -389,8 +411,9 @@ public class GameManager {
                 // Grace-end: start the match clock, lift the mob-spawn block, and (single-player) kick off
                 // the wave engine.
                 Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                    matchStartTime = System.currentTimeMillis();
-                    match.setStartTimeMillis(matchStartTime);
+                    if (match.getCurrentState() != GameState.ACTIVE) return; // ended during the build phase
+                    match.setStartTick(GameClock.now());
+                    match.logEvent("build_phase_end");
                     for (UUID id : playerIds) {
                         Player p = Bukkit.getPlayer(id);
                         if (p == null) continue;
@@ -403,7 +426,7 @@ public class GameManager {
                         plugin.getWaveManager().startWaves(match);
                     }
                     plugin.getLogger().info("Match " + match.getMatchId() + " build-phase grace ended; clocks started.");
-                }, graceMs / 50L);
+                }, graceTicks);
 
                 plugin.getLogger().info("Match " + match.getMatchId() + " is now ACTIVE (10s build-phase grace)");
             }
@@ -689,17 +712,18 @@ public class GameManager {
         currentState = GameState.ACTIVE;
 
         // 10-second build-phase grace: players can place towers but cannot send mobs, and the
-        // wave/Armageddon clocks don't tick until it ends (startTimeMillis stays 0 until then).
-        final long graceMs = 10_000L;
-        match.setGraceUntil(System.currentTimeMillis() + graceMs);
+        // wave/Armageddon clocks don't tick until it ends (startTick stays 0 until then).
+        final long graceTicks = GameClock.seconds(10);
+        match.setGraceUntil(GameClock.now() + graceTicks);
+        MatchLog.start(plugin, match);
 
         showBossBar();
         updateCastleHologram(match, "1");
         updateCastleHologram(match, "2");
 
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            matchStartTime = System.currentTimeMillis();
-            match.setStartTimeMillis(matchStartTime);
+            match.setStartTick(GameClock.now());
+            match.logEvent("build_phase_end");
             for (UUID pid : match.getPlayers()) {
                 Player p = Bukkit.getPlayer(pid);
                 if (p == null) continue;
@@ -712,7 +736,7 @@ public class GameManager {
             }
             plugin.getLogger().info("[match-server] match " + match.getMatchId()
                     + " build-phase grace ended; clocks started.");
-        }, graceMs / 50L);
+        }, graceTicks);
 
         plugin.getLogger().info("[match-server] match " + match.getMatchId() + " is now ACTIVE (10s build-phase grace).");
     }
@@ -983,7 +1007,6 @@ public class GameManager {
     }
 
     private void handleGameStart() {
-        matchStartTime = System.currentTimeMillis();
         arenaHealth.put("1", maxCastleHealth);
         arenaHealth.put("2", maxCastleHealth);
         showBossBar();
@@ -1104,7 +1127,49 @@ public class GameManager {
         resetGameWorld();
     }
 
+    /**
+     * A match participant left the server. Leaving counts as a loss: if nobody on their team is still
+     * online the opposing team wins (single player just ends). Also runs for players who quit from the
+     * post-game screen, so the finished match is torn down once the last one is gone.
+     */
+    private void handleMatchDisconnect(Player player, Match match) {
+        UUID id = player.getUniqueId();
+        playerToMatch.remove(id); // also makes the kick + quit event pair run this only once
+        playerScoreboards.remove(id);
+
+        if (!finishedMatches.contains(match.getMatchId())) {
+            match.logEvent("player_disconnect", "player", id.toString());
+            String arena = match.getPlayerArenas().getOrDefault(id, "1");
+            boolean teammateOnline = false;
+            for (UUID other : match.getPlayers()) {
+                Player p = Bukkit.getPlayer(other);
+                if (other.equals(id) || p == null || playerToMatch.get(other) != match) continue;
+                p.sendMessage(ChatColor.RED + "[Tower Defense] " + player.getName() + " has disconnected!");
+                if (arena.equals(match.getPlayerArenas().get(other))) teammateOnline = true;
+            }
+            if (!teammateOnline) {
+                match.setCurrentState(GameState.ENDED);
+                handleMatchEnd(match, match.getMapData().isSinglePlayer() ? null : ("1".equals(arena) ? "2" : "1"));
+            }
+        }
+
+        // A match-server container is stopped by its watchdog instead.
+        if (isMatchServerMode()) return;
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            for (UUID other : match.getPlayers()) {
+                if (playerToMatch.get(other) == match && Bukkit.getPlayer(other) != null) return;
+            }
+            endMatch(match);
+        });
+    }
+
     public void handlePlayerDisconnect(Player player) {
+        Match current = playerToMatch.get(player.getUniqueId());
+        if (current != null) {
+            handleMatchDisconnect(player, current);
+            return;
+        }
+
         // Capture match membership before removing — a disconnecting spectator must not trigger a forfeit.
         boolean wasInMatch = matchQueue.contains(player.getUniqueId());
         matchQueue.remove(player.getUniqueId());
@@ -1187,6 +1252,7 @@ public class GameManager {
         // return-to-lobby compass. In multiplayer the opposing arena wins; single-player has no winner.
         // handleMatchEnd keeps the match world alive and schedules teardown, so players can read their
         // stats and leave via the compass rather than being yanked straight to the lobby.
+        match.logEvent("player_forfeit", "player", player.getUniqueId().toString());
         match.setCurrentState(GameState.ENDED);
         String winningArena = match.getMapData().isSinglePlayer() ? null : ("1".equals(arena) ? "2" : "1");
         handleMatchEnd(match, winningArena);
@@ -1683,29 +1749,31 @@ public class GameManager {
         java.util.Map<String, Long> spells = match.getActiveSpells().get(arena);
         if (spells == null) return false;
         Long end = spells.get(spellType.toUpperCase());
-        return end != null && System.currentTimeMillis() < end;
+        return end != null && GameClock.now() < end;
     }
 
     public boolean isSpellActive(String arena, String spellType) {
         java.util.Map<String, Long> spells = activeSpells.get(arena);
         if (spells == null) return false;
         Long end = spells.get(spellType.toUpperCase());
-        return end != null && System.currentTimeMillis() < end;
+        return end != null && GameClock.now() < end;
     }
 
-    /** Returns the epoch-millis end time of an active spell in the arena, or 0 if not active. */
+    /** Returns the end tick of an active spell in the arena, or 0 if not active. */
     public long getSpellEndTime(String arena, String spellType) {
         java.util.Map<String, Long> spells = activeSpells.get(arena);
         if (spells == null) return 0L;
         Long end = spells.get(spellType.toUpperCase());
-        if (end == null || System.currentTimeMillis() >= end) return 0L;
+        if (end == null || GameClock.now() >= end) return 0L;
         return end;
     }
 
-    public void damageCastle(Match match, String arena, int amount) {
+    /** Damages a castle. {@code source} is the attacking mob's key, for the match log. */
+    public void damageCastle(Match match, String arena, int amount, String source) {
         int current = match.getArenaHealth().getOrDefault(arena, maxCastleHealth);
         int updated = Math.max(0, current - amount);
         match.getArenaHealth().put(arena, updated);
+        if (current > 0) match.logEvent("castle_damage", "arena", arena, "amount", amount, "health", updated, "mob", source);
 
         // Mirror to the global castle health so the singleton boss bar / holograms reflect the damage.
         // (Only one match is live at a time for these HUD elements.)
@@ -1731,11 +1799,15 @@ public class GameManager {
         }
     }
 
+    public void damageCastle(Match match, String arena, int amount) {
+        damageCastle(match, arena, amount, null);
+    }
+
     // ===================== Armageddon Mode =====================
 
     /**
      * Per-second Armageddon driver for one match: announces the 5-minute chat countdown, triggers the
-     * mode at {@link #ARMAGEDDON_DELAY_SECONDS}, and once active makes the Wither bosses fire skulls
+     * mode at {@link #armageddonMinutes()}, and once active makes the Wither bosses fire skulls
      * that permanently disable towers.
      */
     private void tickArmageddon(Match match) {
@@ -1743,15 +1815,15 @@ public class GameManager {
         // Single-player is a solo survival run with no opponent, so the late-game Armageddon escalation
         // (and its tower-disabling Wither bosses) is disabled there entirely.
         if (match.getMapData().isSinglePlayer()) return;
-        if (match.getStartTimeMillis() <= 0L) return;
+        if (match.getStartTick() <= 0L) return;
 
         if (match.isArmageddonActive()) {
             tickArmageddonWithers(match);
             return;
         }
 
-        long elapsed = (System.currentTimeMillis() - match.getStartTimeMillis()) / 1000L;
-        long remaining = ARMAGEDDON_DELAY_SECONDS - elapsed;
+        long elapsed = (GameClock.now() - match.getStartTick()) / GameClock.TICKS_PER_SECOND;
+        long remaining = armageddonMinutes() * 60L - elapsed;
 
         if (remaining <= 0) {
             triggerArmageddon(match);
@@ -1781,7 +1853,7 @@ public class GameManager {
     }
 
     /**
-     * Admin/test hook: immediately starts Armageddon mode for a match, bypassing the 30-minute timer.
+     * Admin/test hook: immediately starts Armageddon mode for a match, bypassing the timer.
      * Returns false if the match isn't an active game or is already in Armageddon.
      */
     public boolean forceArmageddon(Match match) {
@@ -1790,6 +1862,10 @@ public class GameManager {
         if (match.isArmageddonActive()) return false;
         triggerArmageddon(match);
         return true;
+    }
+
+    private int armageddonMinutes() {
+        return plugin.getConfig().getInt("game.armageddon-minutes", 25);
     }
 
     /** Fires the one-time transition into Armageddon mode for a match. */
@@ -1803,11 +1879,12 @@ public class GameManager {
         java.util.LinkedHashSet<String> teamArenas = new java.util.LinkedHashSet<>(match.getPlayerArenas().values());
         if (teamArenas.isEmpty()) teamArenas.add(SINGLE_PLAYER_ARENA);
 
-        // Castle health drops to 25% for both arenas.
+        // Castles above 25% health drop to 25%. Weaker ones keep what they have.
         int quarter = Math.max(1, maxCastleHealth / 4);
         for (String arena : new String[]{"1", "2"}) {
-            match.getArenaHealth().put(arena, quarter);
-            arenaHealth.put(arena, quarter);
+            int left = Math.min(quarter, match.getArenaHealth().getOrDefault(arena, maxCastleHealth));
+            match.getArenaHealth().put(arena, left);
+            arenaHealth.put(arena, left);
         }
         updateBossBar();
         updateCastleHologram(match, "1");
@@ -1863,11 +1940,17 @@ public class GameManager {
             p.playSound(p.getLocation(), Sound.ENTITY_WITHER_SPAWN, 1.0f, 1.0f);
             p.sendMessage("");
             p.sendMessage(ChatColor.DARK_RED + "" + ChatColor.BOLD + "============ ARMAGEDDON ============");
-            p.sendMessage(ChatColor.RED + "The 30-minute mark has passed and ARMAGEDDON is here:");
-            p.sendMessage(ChatColor.GRAY + " • Every castle has been reduced to " + ChatColor.RED + "25% health" + ChatColor.GRAY + ".");
+            p.sendMessage(ChatColor.RED + "The " + armageddonMinutes() + "-minute mark has passed and ARMAGEDDON is here:");
+            p.sendMessage(ChatColor.GRAY + " • Castles above 25% health have been reduced to " + ChatColor.RED + "25%" + ChatColor.GRAY + ".");
             p.sendMessage(ChatColor.GRAY + " • A " + ChatColor.DARK_RED + "Wither boss" + ChatColor.GRAY
                     + " now marches down each lane, firing skulls that " + ChatColor.RED + "permanently disable towers" + ChatColor.GRAY + ".");
             p.sendMessage(ChatColor.GRAY + " • Mobs you send now have " + ChatColor.RED + "+25% health and speed" + ChatColor.GRAY + ".");
+            if (plugin.getConfig().getDouble("game.armageddon-mob-growth", 0) > 0) {
+                p.sendMessage(ChatColor.GRAY + " • They keep getting " + ChatColor.RED + "tougher every minute" + ChatColor.GRAY + ".");
+            }
+            if (plugin.getConfig().getDouble("game.armageddon-skull-doubling-minutes", 0) > 0) {
+                p.sendMessage(ChatColor.GRAY + " • Withers disable towers " + ChatColor.RED + "faster and faster" + ChatColor.GRAY + ".");
+            }
             p.sendMessage(ChatColor.GRAY + " • Night has fallen over the battlefield.");
             p.sendMessage(ChatColor.DARK_RED + "" + ChatColor.BOLD + "===================================");
         }
@@ -1878,13 +1961,15 @@ public class GameManager {
     private void tickArmageddonWithers(Match match) {
         World world = match.getWorld();
         if (world == null) return;
+        // Skulls each Wither fires per second: about one every 8 seconds at first, so a disabled tower is a
+        // recoverable setback. The pace can keep doubling (up to 4 a second) until repairs no longer keep up.
+        double doubling = plugin.getConfig().getDouble("game.armageddon-skull-doubling-minutes", 0);
+        double pace = doubling > 0 ? Math.min(4, 0.12 * Math.pow(2, match.getArmageddonMinutes() / doubling)) : 0.12;
         for (UUID witherId : match.getArmageddonWithers()) {
             org.bukkit.entity.Entity ent = Bukkit.getEntity(witherId);
             if (!(ent instanceof org.bukkit.entity.Wither wither) || wither.isDead() || !wither.isValid()) continue;
-            // Fires on average about once every ~8 seconds (per-second driver), down from ~2s, so a
-            // disabled tower is a meaningful but recoverable setback rather than a constant barrage.
-            if (random.nextDouble() < 0.12) {
-                fireArmageddonSkull(wither);
+            for (double left = pace; left > 0; left--) {
+                if (random.nextDouble() < left) fireArmageddonSkull(wither);
             }
         }
     }
@@ -1959,7 +2044,7 @@ public class GameManager {
         // exactly once per match, for every end path (castle defeat + forfeit, single/multiplayer).
         plugin.getLogger().info("[TD-LIFECYCLE] ENDED matchId=" + match.getMatchId());
 
-        match.setEndTimeMillis(System.currentTimeMillis());
+        match.setEndTick(GameClock.now());
         long durationSec = getMatchElapsedSeconds(match);
         boolean singlePlayer = match.getMapData().isSinglePlayer();
 
@@ -1968,6 +2053,16 @@ public class GameManager {
         String winnerArena = winnerArenaOverride != null
                 ? winnerArenaOverride
                 : (match.getArenaHealth().getOrDefault("1", maxCastleHealth) > 0 ? "1" : "2");
+
+        if (match.getLog() != null) {
+            match.logEvent("match_end",
+                    "winner_arena", singlePlayer ? null : winnerArena,
+                    "reason", match.getArenaHealth().containsValue(0) ? "castle_destroyed" : "player_left",
+                    "wave", plugin.getWaveManager().getCurrentWave(match),
+                    "castle_health", match.getArenaHealth(),
+                    "players", match.getLog().playerStats());
+            match.getLog().close();
+        }
 
         // Withers from Armageddon mode (if it reached that phase) must stop firing and disappear now.
         clearArmageddonWithers(match);
@@ -2137,11 +2232,39 @@ public class GameManager {
      * and Paper's migrated copy under the primary world's dimensions/ folder). When the last match ends
      * the global state drops back to LOBBY so the singleton tower/mob/gold systems go dormant again.
      */
+    /** Closes the log of a match that is being torn down without a result. */
+    private void abortMatchLog(Match match) {
+        if (match.getLog() == null || !match.getLog().isOpen()) return;
+        match.logEvent("match_aborted");
+        match.getLog().close();
+    }
+
+    /** Closes the logs of any running matches when the server stops. */
+    public void closeMatchLogs() {
+        activeMatches.values().forEach(this::abortMatchLog);
+    }
+
+    /**
+     * Logs something a player chose to do, with their arena and what they have left afterwards. Call it
+     * after paying, so {@code gold_after} and {@code xp_after} are right.
+     */
+    public void logPlayerAction(UUID uuid, String type, Object... keyValues) {
+        Match match = playerToMatch.get(uuid);
+        if (match == null) return;
+        List<Object> all = new ArrayList<>(List.of("player", uuid.toString(),
+                "arena", match.getPlayerArenas().getOrDefault(uuid, "1")));
+        Collections.addAll(all, keyValues);
+        Collections.addAll(all, "gold_after", match.getPlayerGold().getOrDefault(uuid, 0),
+                "xp_after", match.getPlayerExp().getOrDefault(uuid, 0));
+        match.logEvent(type, all.toArray());
+    }
+
     public void endMatch(Match match) {
         if (match == null) return;
         if (!tornDownMatches.add(match.getMatchId())) return; // teardown already ran for this match
 
         activeMatches.remove(match.getMatchId());
+        abortMatchLog(match);
         plugin.getWaveManager().stopWaves(match);
 
         // --- NEW: Clean up match-specific towers and mobs before unloading the world ---
@@ -2151,6 +2274,8 @@ public class GameManager {
         org.bukkit.World lobby = Bukkit.getWorld("lobby_world");
         Location lobbySpawn = lobby != null ? lobby.getSpawnLocation() : Bukkit.getWorlds().get(0).getSpawnLocation();
         for (UUID id : new ArrayList<>(match.getPlayers())) {
+            Match current = playerToMatch.get(id);
+            if (current != null && current != match) continue; // already playing a newer match
             playerToMatch.remove(id);
             playerScoreboards.remove(id);
             // Reset mob progression so unlocked/selected tiers don't carry into the player's next match;
@@ -2161,7 +2286,8 @@ public class GameManager {
             // Also drop any mobs the player had queued to send, so the queue starts empty next match.
             plugin.getMobManager().clearQueue(id);
             Player p = Bukkit.getPlayer(id);
-            if (p != null) {
+            // current == null: they already went back to the lobby themselves, so leave them alone.
+            if (p != null && current == match) {
                 p.getInventory().clear();
                 if (isMatchServerMode()) {
                     sendToLobbyViaProxy(p);
@@ -2226,42 +2352,43 @@ public class GameManager {
      */
     public int getNextSpellMultiplier(UUID uuid, String spellType) {
         String spell = spellType.toUpperCase();
-        long now = System.currentTimeMillis();
+        long now = GameClock.now();
         Long last = lastSpellCast.getOrDefault(uuid, Collections.emptyMap()).get(spell);
         int storedMult = spellCostMultiplier.getOrDefault(uuid, Collections.emptyMap()).getOrDefault(spell, 1);
-        if (last == null || now - last > SPELL_PRICE_RESET_MS) {
+        if (last == null || now - last > SPELL_PRICE_RESET_TICKS) {
             return 1;
         }
         // Within the reset window, every additional cast doubles the cost.
         return storedMult * 2;
     }
 
-    /** Records that the player just cast this spell at the given multiplier, for dynamic pricing. */
-    public void recordSpellCast(UUID uuid, String spellType, int multiplier) {
+    /** Records that the player just paid {@code cost} for this spell at the given multiplier, for dynamic pricing. */
+    public void recordSpellCast(UUID uuid, String spellType, int multiplier, int cost) {
         String spell = spellType.toUpperCase();
-        long now = System.currentTimeMillis();
+        long now = GameClock.now();
         lastSpellCast.computeIfAbsent(uuid, k -> new HashMap<>()).put(spell, now);
         spellCostMultiplier.computeIfAbsent(uuid, k -> new HashMap<>()).put(spell, multiplier);
         lastAnySpellCast.put(uuid, now);
+        logPlayerAction(uuid, "spell_cast", "spell", spell.toLowerCase(), "gold_cost", cost);
     }
 
     /** True if the player is still within the global anti-spam cooldown after any spell cast. */
     public boolean isGlobalSpellOnCooldown(UUID uuid) {
         Long last = lastAnySpellCast.get(uuid);
-        return last != null && (System.currentTimeMillis() - last) < GLOBAL_SPELL_COOLDOWN_MS;
+        return last != null && (GameClock.now() - last) < GLOBAL_SPELL_COOLDOWN_TICKS;
     }
 
-    /** Remaining Freeze-specific cooldown in milliseconds (0 if ready). */
+    /** Remaining Freeze-specific cooldown in ticks (0 if ready). */
     public long getFreezeCooldownRemaining(UUID uuid) {
         Long last = lastSpellCast.getOrDefault(uuid, Collections.emptyMap()).get("FREEZE");
         if (last == null) return 0L;
-        long remaining = FREEZE_COOLDOWN_MS - (System.currentTimeMillis() - last);
+        long remaining = FREEZE_COOLDOWN_TICKS - (GameClock.now() - last);
         return Math.max(0L, remaining);
     }
 
     public void castSpell(String arena, String spellType, int durationSeconds) {
         String spell = spellType.toUpperCase();
-        long endTime = System.currentTimeMillis() + (durationSeconds * 1000L);
+        long endTime = GameClock.now() + GameClock.seconds(durationSeconds);
         activeSpells.computeIfAbsent(arena, k -> new java.util.HashMap<>()).put(spell, endTime);
 
         // Play cast sound at the middle of the waypoints (3D sound)
@@ -2315,7 +2442,7 @@ public class GameManager {
         String remainingSpell = null;
         if (activeSpells.containsKey(arena)) {
             for (java.util.Map.Entry<String, Long> entry : activeSpells.get(arena).entrySet()) {
-                if (System.currentTimeMillis() + 50L < entry.getValue()) {
+                if (GameClock.now() + 1L < entry.getValue()) {
                     remainingSpell = entry.getKey();
                     break;
                 }
@@ -2376,8 +2503,7 @@ public class GameManager {
         com.pauljang.towerDefense.towers.Tower targetTower = arenaTowers.get(0);
         
         // Set disabled until
-        long durationMs = durationSeconds * 1000L;
-        targetTower.setDisabledUntil(System.currentTimeMillis() + durationMs);
+        targetTower.setDisabledUntil(GameClock.now() + GameClock.seconds(durationSeconds));
         
         // Play sound and visual effect at the tower
         Location center = targetTower.getCenterLocation();
@@ -2581,12 +2707,12 @@ public class GameManager {
 
     public int getPlayerIncomeRate(java.util.UUID uuid) {
         int genLevel = getGoldGenLevel(uuid);
+        String key = "upgrades.gold-gen.level" + genLevel + "-income";
         return switch (genLevel) {
-            case 1 -> 5;
-            case 2 -> 20;
-            case 3 -> 50;
-            case 4 -> 100;
-            default -> 5;
+            case 2 -> plugin.getConfig().getInt(key, 20);
+            case 3 -> plugin.getConfig().getInt(key, 50);
+            case 4 -> plugin.getConfig().getInt(key, 100);
+            default -> plugin.getConfig().getInt("upgrades.gold-gen.level1-income", 5);
         };
     }
 
@@ -2731,6 +2857,7 @@ public class GameManager {
         
         removeExp(uuid, cost);
         setSwordLevel(uuid, currentLevel + 1);
+        logPlayerAction(uuid, "player_upgrade", "upgrade", "sword", "level", currentLevel + 1, "xp_cost", cost);
         giveStarterWeapons(player);
         player.playSound(player.getLocation(), Sound.BLOCK_ANVIL_USE, 1.0f, 1.2f);
     }
@@ -2838,7 +2965,7 @@ public class GameManager {
         freezeLore.add(ChatColor.RED + "Cooldown: 30 seconds");
         long freezeRemaining = getFreezeCooldownRemaining(uuid);
         if (freezeRemaining > 0) {
-            freezeLore.add(ChatColor.RED + "On cooldown: " + ((freezeRemaining / 1000) + 1) + "s remaining");
+            freezeLore.add(ChatColor.RED + "On cooldown: " + GameClock.toSecondsCeil(freezeRemaining) + "s remaining");
         }
         freezeLore.add("");
         freezeLore.add(ChatColor.YELLOW + "Click to cast on your track!");
@@ -3111,9 +3238,9 @@ public class GameManager {
 
     /** Elapsed seconds since the match started (0 before the start time is set). */
     public long getMatchElapsedSeconds(Match match) {
-        if (match == null || match.getStartTimeMillis() <= 0L) return 0L;
-        long end = match.getEndTimeMillis() > 0L ? match.getEndTimeMillis() : System.currentTimeMillis();
-        return Math.max(0L, (end - match.getStartTimeMillis()) / 1000L);
+        if (match == null || match.getStartTick() <= 0L) return 0L;
+        long end = match.getEndTick() > 0L ? match.getEndTick() : GameClock.now();
+        return Math.max(0L, (end - match.getStartTick()) / GameClock.TICKS_PER_SECOND);
     }
 
     /** Formats a duration in seconds as M:SS (or H:MM:SS past an hour). */

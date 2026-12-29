@@ -81,6 +81,7 @@ public class WaveManager {
 
         private void startNextWave() {
             waveInProgress = true;
+            match.logEvent("wave_start", "wave", currentWave);
             match.getWorld().getPlayers().forEach(p -> 
                 p.sendMessage(ChatColor.GOLD + "Wave " + currentWave + " is starting!"));
 

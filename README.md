@@ -1,6 +1,6 @@
 # Tower Defense
 
-A tower defense gamemode for Minecraft (Paper 26.2). Mobs march down a path toward your castle. You build towers beside the path to stop them, earn gold from every kill, and spend it on more and better towers. Play alone against 100 hand-built waves, or against other players, where the mobs coming down your path are the ones your opponent sends at you.
+A tower defense gamemode for Minecraft (Paper 26.4.1). Mobs march down a path toward your castle. You build towers beside the path to stop them, earn gold from every kill, and spend it on more and better towers. Play alone against 100 hand-built waves, or against other players, where the mobs coming down your path are the ones your opponent sends at you.
 
 ## Contents
 
@@ -15,6 +15,7 @@ A tower defense gamemode for Minecraft (Paper 26.2). Mobs march down a path towa
 - [Player upgrades](#player-upgrades)
 - [Armageddon](#armageddon)
 - [Commands](#commands)
+- [Match logs](#match-logs)
 
 ## Game modes
 
@@ -99,7 +100,7 @@ Costs are the price to build. Every tower can be upgraded after that.
 | **Dripstone** | 500 | 3 levels | Drops pointed dripstone on mobs. Higher levels leave hazards on the path that work like landmines. |
 | **Turret** | 500 | Choose a path, up to level 4 | **Gatling:** extreme fire rate on one target. **Scatter:** a spread of arrows that covers an area. |
 | **Bombardier** | 500 | Choose a path, up to level 4 | Fires TNT. **Bigger Bombs:** larger, harder-hitting explosions. **Landmines:** places explosive charges on the path. |
-| **Beehive** | 500 | Choose a path, up to level 6 | Summons bees. **Goliath:** a few huge, tanky bees. **Swarm:** a cloud of small, fast bees. |
+| **Beehive** | 500 | Choose a path, up to level 6 | Summons bees. **Queen Bee:** one huge, hard-hitting bee. **Swarm:** a cloud of small, fast bees. |
 | **Gold** | 1,150 | Choose a path, up to level 4 | Never attacks. Drops barrels of gold on the track; click one to collect it. See below. |
 | **Thunder** | 5,000 | 3 levels | Strikes mobs with lightning. At level 3 it can strike every mob in the arena at once. |
 
@@ -127,7 +128,7 @@ There are 18 kinds of mob, each with 5 tiers. Higher tiers have more health, hit
 | Hoglin | Charges hard and shrugs off knockback; fire resistant at tier 5 |
 | Enderman | Teleports to dodge attacks |
 | Endermite | Comes in swarms |
-| Breeze | Flies fast and, at higher tiers, deflects arrows and other projectiles |
+| Breeze | Flies fast and deflects all shots from Archer and Gatling Towers |
 | Evoker | Surrounded by a shield ring that soaks up damage; break the shield before you can hurt it |
 | Vex | Flies, and splits in two when it's slowed, stunned or teleported |
 
@@ -178,12 +179,12 @@ Also in the Player Upgrades Menu. These cost **EXP** and last for the rest of th
 
 ## Armageddon
 
-Multiplayer matches can't stall forever. Thirty minutes in (with a countdown from the 5-minute mark), **Armageddon** begins:
+Multiplayer matches can't stall forever. Twenty-five minutes in (with a countdown from the 5-minute mark), **Armageddon** begins:
 
 - Night falls.
-- Every castle drops to 25% health.
+- Castles above 25% health drop to 25%. Weaker castles keep the health they have.
 - Mobs you send get +25% health and speed.
-- A Wither boss appears on each team's path. It can't be killed, and it fires skulls that permanently disable towers.
+- A Wither boss appears on each team's path. It can't be killed, and it fires skulls that permanently disable towers, faster and faster as Armageddon goes on.
 
 From there, it's a race to see whose castle falls first. Single player has no Armageddon.
 
@@ -202,3 +203,28 @@ From there, it's a race to see whose castle falls first. Single player has no Ar
 | `/td status` | Show the current game state |
 
 Server admins (`towerdefense.admin`, given to ops by default) also have commands to start or force-start matches, give gold or EXP for testing, trigger Armageddon early, and set up maps (plots, mob paths and arenas, with the setup wand from `/td wand`).
+
+## Match logs
+
+Every match is recorded to `plugins/Tower_Defense/match-logs/<date>_<match id>.jsonl`. Set
+`match-log.enabled: false` in `config.yml` to turn this off. The files stay on the server, but they
+contain player names and UUIDs, so check before sharing them.
+
+Each line is one JSON object with an `event` and a `tick`. There are 20 ticks per second, and tick 0 is
+when the match goes live (the start of the build phase).
+
+| Event | What it records |
+|---|---|
+| `match_start` | Format version, map, difficulty, castle health and players |
+| `build_phase_end` | Mobs can now be sent |
+| `snapshot` | Every 5 seconds: wave, castle health, living mobs per arena, and each player's gold, XP and totals |
+| `wave_start` | Wave number (single-player) |
+| `castle_damage` | Arena hit, damage, health left and which mob did it |
+| `tower_place`, `tower_upgrade`, `tower_sell`, `tower_targeting`, `tower_reenable` | Tower decisions |
+| `mob_unlock`, `mob_queue`, `mob_dequeue`, `mob_queue_clear`, `mob_send` | Mob decisions |
+| `spell_cast`, `player_upgrade` | Spells and gear upgrades |
+| `player_disconnect`, `player_forfeit` | A player left before the end |
+| `match_end` | Winner, reason, castle health and final player stats |
+| `match_aborted` | The match was cancelled or the server stopped |
+
+Player decisions also include the player, their arena, the cost or refund, and their gold and XP afterwards.

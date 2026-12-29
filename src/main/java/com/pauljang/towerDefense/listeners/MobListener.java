@@ -1,11 +1,14 @@
 package com.pauljang.towerDefense.listeners;
 
+import com.pauljang.towerDefense.core.GameClock;
+import com.pauljang.towerDefense.core.Match;
 import com.pauljang.towerDefense.TowerDefense;
 import com.pauljang.towerDefense.TDKeys;
 import com.pauljang.towerDefense.ui.TDMenuHolder;
 import com.pauljang.towerDefense.ui.TDMenuHolder.MenuType;
 import org.bukkit.Location;
 import org.bukkit.NamespacedKey;
+import org.bukkit.entity.Player;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Mob;
 import org.bukkit.event.EventHandler;
@@ -96,6 +99,30 @@ public class MobListener implements Listener {
         }
     }
 
+    /** Applies combat.sword- and bow-damage-multiplier before anything else looks at the damage. */
+    @EventHandler(priority = org.bukkit.event.EventPriority.LOWEST)
+    public void onPlayerHitsMob(org.bukkit.event.entity.EntityDamageByEntityEvent event) {
+        if (!event.getEntity().getPersistentDataContainer().has(TDKeys.MOB, PersistentDataType.BYTE)) return;
+        String weapon;
+        if (event.getDamager() instanceof Player) weapon = "sword";
+        else if (event.getDamager() instanceof org.bukkit.entity.Projectile shot && shot.getShooter() instanceof Player) weapon = "bow";
+        else return;
+        double multiplier = plugin.getConfig().getDouble("combat." + weapon + "-damage-multiplier", 1.0);
+        if (multiplier != 1.0) event.setDamage(event.getDamage() * multiplier);
+    }
+
+    /** Totals the damage mobs take in each lane, for the match log. */
+    @EventHandler(priority = org.bukkit.event.EventPriority.MONITOR, ignoreCancelled = true)
+    public void onMobDamageCounted(EntityDamageEvent event) {
+        String arena = event.getEntity().getPersistentDataContainer().get(TDKeys.ARENA, PersistentDataType.STRING);
+        if (arena == null) return;
+        for (Match match : plugin.getGameManager().getActiveMatches()) {
+            if (event.getEntity().getWorld().equals(match.getWorld())) {
+                match.getMobDamageTaken().merge(arena, event.getFinalDamage(), Double::sum);
+            }
+        }
+    }
+
     @EventHandler
     public void onMobDamage(EntityDamageEvent event) {
         if (event.isCancelled()) return;
@@ -150,7 +177,7 @@ public class MobListener implements Listener {
             NamespacedKey vulnKey = TDKeys.VULNERABLE_UNTIL;
             Long vulnUntil = mob.getPersistentDataContainer().get(vulnKey, PersistentDataType.LONG);
             if (vulnUntil != null) {
-                if (System.currentTimeMillis() < vulnUntil) {
+                if (GameClock.now() < vulnUntil) {
                     event.setDamage(event.getDamage() * 1.15);
                 } else {
                     mob.getPersistentDataContainer().remove(vulnKey);
@@ -385,7 +412,7 @@ public class MobListener implements Listener {
             // Tier 5 Charged Creeper: its supercharged death blast EMPs nearby towers on its own track
             // for a few seconds (only the Tier 5 creeper spawns powered).
             if (entity instanceof org.bukkit.entity.Creeper creeper && creeper.isPowered()) {
-                plugin.getTowerManager().empTowersNear(mobArena, entity.getLocation(), 8.0, 5000L);
+                plugin.getTowerManager().empTowersNear(mobArena, entity.getLocation(), 8.0, GameClock.seconds(5));
             }
 
             // Slime / Magma Cube Split Handling
@@ -687,14 +714,17 @@ public class MobListener implements Listener {
                     }
                 }
                 plugin.getMobManager().clearQueue(player.getUniqueId());
-                if (totalRefund > 0) plugin.getGameManager().addGold(player.getUniqueId(), totalRefund, false);
+                if (totalRefund > 0) {
+                    plugin.getGameManager().addGold(player.getUniqueId(), totalRefund, false);
+                    plugin.getGameManager().logPlayerAction(player.getUniqueId(), "mob_queue_clear", "gold_refund", totalRefund);
+                }
                 player.playSound(player.getLocation(), org.bukkit.Sound.BLOCK_CHEST_CLOSE, 0.8f, 0.8f);
                 player.sendMessage(org.bukkit.ChatColor.RED + "Queue cleared. Refunded " + totalRefund + " Gold.");
                 plugin.getMobManager().openMobSpawnerGUI(player);
             } else if (slot == 49) { // Send Wave
                 com.pauljang.towerDefense.core.Match m = plugin.getGameManager().getPlayerMatch(player.getUniqueId());
                 if (m != null && m.isInGracePeriod()) {
-                    long secs = Math.max(1, (m.getGraceUntil() - System.currentTimeMillis() + 999) / 1000);
+                    long secs = Math.max(1, GameClock.toSecondsCeil(m.getGraceUntil() - GameClock.now()));
                     player.sendMessage(org.bukkit.ChatColor.RED + "Build phase! You can send mobs in " + secs + "s.");
                     player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
                     return;
@@ -740,6 +770,8 @@ public class MobListener implements Listener {
                     }
                     if (removed > 0) {
                         plugin.getGameManager().addGold(player.getUniqueId(), refund, true);
+                        plugin.getGameManager().logPlayerAction(player.getUniqueId(), "mob_dequeue",
+                                "mob", chainKey, "tier", selectedTier, "count", removed, "gold_refund", refund);
                         player.playSound(player.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.5f, 0.7f);
                         player.sendMessage(org.bukkit.ChatColor.YELLOW + "Dequeued " + removed + "x " + displayName
                                 + " Tier " + selectedTier + ". Refunded " + refund + " Gold.");
@@ -777,6 +809,8 @@ public class MobListener implements Listener {
                     if (plugin.getGameManager().getExp(player.getUniqueId()) >= xpCost) {
                         plugin.getGameManager().removeExp(player.getUniqueId(), xpCost);
                         plugin.getGameManager().unlockTier(player.getUniqueId(), chainKey, selectedTier);
+                        plugin.getGameManager().logPlayerAction(player.getUniqueId(), "mob_unlock",
+                                "mob", chainKey, "tier", selectedTier, "xp_cost", xpCost);
                         player.sendMessage(org.bukkit.ChatColor.GREEN + "Unlocked "
                                 + displayName + " Tier " + selectedTier + "! (" + xpCost + " EXP spent)");
                         player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 0.8f, 1.2f);
@@ -805,6 +839,8 @@ public class MobListener implements Listener {
                     for (int i = 0; i < qty; i++) {
                         plugin.getMobManager().addToQueue(player.getUniqueId(), chainKey, selectedTier);
                     }
+                    plugin.getGameManager().logPlayerAction(player.getUniqueId(), "mob_queue",
+                            "mob", chainKey, "tier", selectedTier, "count", qty, "gold_cost", totalCost);
                     player.playSound(player.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.5f, 1.5f);
                     player.sendMessage(org.bukkit.ChatColor.GREEN + "Queued " + qty + "x "
                             + displayName + " Tier " + selectedTier + " for " + totalCost + " Gold.");
@@ -867,6 +903,8 @@ public class MobListener implements Listener {
                 int cost = plugin.getTowerConfigManager().getCost(type, 1, type.getCost());
                 if (plugin.getGameManager().removeGold(player.getUniqueId(), cost)) {
                     plugin.getTowerManager().placeTower(plotId, type, player.getUniqueId());
+                    plugin.getGameManager().logPlayerAction(player.getUniqueId(), "tower_place",
+                            "plot", plotId, "tower", type.name().toLowerCase(), "gold_cost", cost);
                     player.sendMessage(org.bukkit.ChatColor.GREEN + "Placed " + type.getDisplayName() + " on plot " + plotId + "!");
                     player.playSound(player.getLocation(), org.bukkit.Sound.BLOCK_STONE_PLACE, 1.0f, 1.0f);
                     player.closeInventory();
@@ -912,6 +950,7 @@ public class MobListener implements Listener {
                 plugin.getTowerManager().clearPendingPathChoice(player.getUniqueId());
                 tower.setPathId(path);
                 tower.incrementLevel();
+                logTowerUpgrade(player, tower, cost);
                 respawnBeesOnUpgrade(tower);
                 plugin.getTowerManager().buildTowerStructure(tower);
                 plugin.getTowerManager().updateHologram(tower);
@@ -947,6 +986,8 @@ public class MobListener implements Listener {
                 if (slot == 11) {
                     if (plugin.getGameManager().removeGold(player.getUniqueId(), goldCost)) {
                         plugin.getTowerManager().reenableTower(tower);
+                        plugin.getGameManager().logPlayerAction(player.getUniqueId(), "tower_reenable",
+                                "plot", plotId, "gold_cost", goldCost);
                         player.closeInventory();
                         player.sendMessage(org.bukkit.ChatColor.GREEN + "Tower re-enabled for " + goldCost + " Gold!");
                         player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
@@ -957,6 +998,8 @@ public class MobListener implements Listener {
                 } else if (slot == 15) {
                     if (plugin.getGameManager().removeExp(player.getUniqueId(), xpCost)) {
                         plugin.getTowerManager().reenableTower(tower);
+                        plugin.getGameManager().logPlayerAction(player.getUniqueId(), "tower_reenable",
+                                "plot", plotId, "xp_cost", xpCost);
                         player.closeInventory();
                         player.sendMessage(org.bukkit.ChatColor.GREEN + "Tower re-enabled for " + xpCost + " TD XP!");
                         player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
@@ -1004,6 +1047,7 @@ public class MobListener implements Listener {
                     }
                     if (plugin.getGameManager().removeGold(player.getUniqueId(), cost)) {
                         tower.incrementLevel();
+                        logTowerUpgrade(player, tower, cost);
                         respawnBeesOnUpgrade(tower);
                         plugin.getTowerManager().buildTowerStructure(tower);
                         plugin.getTowerManager().updateHologram(tower);
@@ -1034,6 +1078,8 @@ public class MobListener implements Listener {
                         case CLOSE: next = com.pauljang.towerDefense.towers.TargetingMode.FIRST; break;
                     }
                     tower.setTargetingMode(next);
+                    plugin.getGameManager().logPlayerAction(player.getUniqueId(), "tower_targeting",
+                            "plot", plotId, "mode", next.name().toLowerCase());
                     plugin.getTowerManager().updateHologram(tower);
                     player.playSound(player.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.6f, 1.2f);
                     // Refresh GUI
@@ -1043,6 +1089,9 @@ public class MobListener implements Listener {
                     int refund = tower.getTotalValue() / 2;
                     plugin.getTowerManager().removeTower(plotId);
                     plugin.getGameManager().addGold(player.getUniqueId(), refund, false);
+                    plugin.getGameManager().logPlayerAction(player.getUniqueId(), "tower_sell",
+                            "plot", plotId, "tower", tower.getType().name().toLowerCase(), "path", tower.getPathId(),
+                            "level", tower.getLevel(), "gold_refund", refund);
                     player.closeInventory();
                     player.sendMessage(org.bukkit.ChatColor.RED + "Demolished Tower on plot " + plotId + "! Refunded " + refund + " Gold.");
                     player.playSound(player.getLocation(), org.bukkit.Sound.BLOCK_ANVIL_BREAK, 0.8f, 1.0f);
@@ -1078,6 +1127,7 @@ public class MobListener implements Listener {
                     if (gm.getExp(uuid) >= cost) {
                         gm.removeExp(uuid, cost);
                         gm.setGoldGenLevel(uuid, lvl + 1);
+                        gm.logPlayerAction(uuid, "player_upgrade", "upgrade", "gold_gen", "level", lvl + 1, "xp_cost", cost);
                         player.sendMessage(org.bukkit.ChatColor.GREEN + "Upgraded Passive Gold Generator to Level " + (lvl + 1) + "!");
                         player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
                     } else {
@@ -1099,6 +1149,7 @@ public class MobListener implements Listener {
                     if (gm.getExp(uuid) >= cost) {
                         gm.removeExp(uuid, cost);
                         gm.setBowLevel(uuid, lvl + 1);
+                        gm.logPlayerAction(uuid, "player_upgrade", "upgrade", "bow", "level", lvl + 1, "xp_cost", cost);
                         gm.giveStarterWeapons(player);
                         player.sendMessage(org.bukkit.ChatColor.GREEN + "Upgraded bow to Level " + (lvl + 1) + "!");
                         player.playSound(player.getLocation(), org.bukkit.Sound.BLOCK_ANVIL_USE, 1.0f, 1.0f);
@@ -1114,7 +1165,7 @@ public class MobListener implements Listener {
                     String arena = gm.getPlayerArena(uuid);
                     if (gm.hasGold(uuid, cost)) {
                         gm.removeGold(uuid, cost);
-                        gm.recordSpellCast(uuid, "OVERCHARGE", mult);
+                        gm.recordSpellCast(uuid, "OVERCHARGE", mult, cost);
                         gm.castSpell(arena, "OVERCHARGE", duration);
                         player.sendMessage(org.bukkit.ChatColor.GREEN + "Activated Spell: Overcharge on your track for " + duration + " seconds!");
                         player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.5f);
@@ -1127,7 +1178,7 @@ public class MobListener implements Listener {
                     long freezeCd = gm.getFreezeCooldownRemaining(uuid);
                     if (freezeCd > 0) {
                         player.sendMessage(org.bukkit.ChatColor.RED + "Freeze is on cooldown for "
-                                + ((freezeCd / 1000) + 1) + "s!");
+                                + GameClock.toSecondsCeil(freezeCd) + "s!");
                         player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
                         return;
                     }
@@ -1137,7 +1188,7 @@ public class MobListener implements Listener {
                     String arena = gm.getPlayerArena(uuid);
                     if (gm.hasGold(uuid, cost)) {
                         gm.removeGold(uuid, cost);
-                        gm.recordSpellCast(uuid, "FREEZE", mult);
+                        gm.recordSpellCast(uuid, "FREEZE", mult, cost);
                         gm.castSpell(arena, "FREEZE", duration);
                         player.sendMessage(org.bukkit.ChatColor.GREEN + "Activated Spell: Freeze on your track for " + duration + " seconds!");
                         player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.5f);
@@ -1153,7 +1204,7 @@ public class MobListener implements Listener {
                     String arena = gm.getPlayerArena(uuid);
                     if (gm.hasGold(uuid, cost)) {
                         gm.removeGold(uuid, cost);
-                        gm.recordSpellCast(uuid, "DAMAGE_STORM", mult);
+                        gm.recordSpellCast(uuid, "DAMAGE_STORM", mult, cost);
                         gm.castSpell(arena, "DAMAGE_STORM", duration);
                         player.sendMessage(org.bukkit.ChatColor.GREEN + "Activated Spell: Damage Storm on your track for " + duration + " seconds!");
                         player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.5f);
@@ -1170,7 +1221,7 @@ public class MobListener implements Listener {
                     String targetArena = playerArena.equals("1") ? "2" : "1";
                     if (gm.hasGold(uuid, cost)) {
                         gm.removeGold(uuid, cost);
-                        gm.recordSpellCast(uuid, "HASTE_RUSH", mult);
+                        gm.recordSpellCast(uuid, "HASTE_RUSH", mult, cost);
                         gm.castSpell(targetArena, "HASTE_RUSH", duration);
                         player.sendMessage(org.bukkit.ChatColor.GREEN + "Activated Sabotage: Haste Rush on your opponent's track for " + duration + " seconds!");
                         player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.5f);
@@ -1187,7 +1238,7 @@ public class MobListener implements Listener {
                     String targetArena = playerArena.equals("1") ? "2" : "1";
                     if (gm.hasGold(uuid, cost)) {
                         gm.removeGold(uuid, cost);
-                        gm.recordSpellCast(uuid, "TOWER_EMP", mult);
+                        gm.recordSpellCast(uuid, "TOWER_EMP", mult, cost);
                         gm.castSpell(targetArena, "TOWER_EMP", duration);
                         gm.disableRandomTower(targetArena, duration);
                         player.sendMessage(org.bukkit.ChatColor.GREEN + "Activated Sabotage: Tower EMP on your opponent's track for " + duration + " seconds!");
@@ -1205,7 +1256,7 @@ public class MobListener implements Listener {
                     String targetArena = playerArena.equals("1") ? "2" : "1";
                     if (gm.hasGold(uuid, cost)) {
                         gm.removeGold(uuid, cost);
-                        gm.recordSpellCast(uuid, "SLOW_SHIELD", mult);
+                        gm.recordSpellCast(uuid, "SLOW_SHIELD", mult, cost);
                         gm.castSpell(targetArena, "SLOW_SHIELD", duration);
                         player.sendMessage(org.bukkit.ChatColor.GREEN + "Activated Sabotage: Slow Shield on your opponent's track for " + duration + " seconds!");
                         player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.5f);
@@ -1823,6 +1874,12 @@ public class MobListener implements Listener {
         }
         String displayName = org.bukkit.ChatColor.stripColor(meta.getDisplayName());
         return displayName.equals("Game Selector") || displayName.equals("Return to Lobby");
+    }
+
+    private void logTowerUpgrade(org.bukkit.entity.Player player, com.pauljang.towerDefense.towers.Tower tower, int cost) {
+        plugin.getGameManager().logPlayerAction(player.getUniqueId(), "tower_upgrade",
+                "plot", tower.getPlotId(), "tower", tower.getType().name().toLowerCase(), "path", tower.getPathId(),
+                "level", tower.getLevel(), "gold_cost", cost);
     }
 }
 

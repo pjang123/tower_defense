@@ -122,6 +122,7 @@ public final class TowerDefense extends JavaPlugin {
     @Override
     public void onDisable() {
         if (this.gameManager != null) {
+            this.gameManager.closeMatchLogs();
             this.gameManager.stopMatchServerMetrics();
             if (this.gameManager.getOrchestrationService() != null) {
                 this.gameManager.getOrchestrationService().close();

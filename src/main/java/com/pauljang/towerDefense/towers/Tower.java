@@ -45,7 +45,7 @@ public class Tower {
 
     public long getDisabledUntil() { return disabledUntil; }
     public void setDisabledUntil(long disabledUntil) { this.disabledUntil = disabledUntil; }
-    public boolean isDisabled() { return System.currentTimeMillis() < disabledUntil; }
+    public boolean isDisabled() { return com.pauljang.towerDefense.core.GameClock.now() < disabledUntil; }
 
     public boolean isArmageddonDisabled() { return armageddonDisabled; }
     public void setArmageddonDisabled(boolean armageddonDisabled) { this.armageddonDisabled = armageddonDisabled; }
@@ -124,27 +124,27 @@ public class Tower {
 
     public java.util.List<GoldBarrel> getGoldBarrels() { return goldBarrels; }
 
-    /** Grants this tower a temporary damage multiplier (>1 = buff) for the given duration in millis. */
-    public void applyDamageBuff(double multiplier, long durationMillis) {
+    /** Grants this tower a temporary damage multiplier (>1 = buff) for the given duration in ticks. */
+    public void applyDamageBuff(double multiplier, long durationTicks) {
         this.damageBuffMult = multiplier;
-        this.damageBuffUntil = System.currentTimeMillis() + durationMillis;
+        this.damageBuffUntil = com.pauljang.towerDefense.core.GameClock.now() + durationTicks;
     }
 
-    /** Saddles this tower with a temporary cooldown multiplier (>1 = slower) for the given millis. */
-    public void applyCooldownPenalty(double multiplier, long durationMillis) {
+    /** Saddles this tower with a temporary cooldown multiplier (>1 = slower) for the given ticks. */
+    public void applyCooldownPenalty(double multiplier, long durationTicks) {
         this.cooldownPenaltyMult = multiplier;
-        this.cooldownPenaltyUntil = System.currentTimeMillis() + durationMillis;
+        this.cooldownPenaltyUntil = com.pauljang.towerDefense.core.GameClock.now() + durationTicks;
     }
 
-    public boolean hasDamageBuff() { return System.currentTimeMillis() < damageBuffUntil && damageBuffMult != 1.0; }
-    public boolean hasCooldownPenalty() { return System.currentTimeMillis() < cooldownPenaltyUntil && cooldownPenaltyMult != 1.0; }
+    public boolean hasDamageBuff() { return com.pauljang.towerDefense.core.GameClock.now() < damageBuffUntil && damageBuffMult != 1.0; }
+    public boolean hasCooldownPenalty() { return com.pauljang.towerDefense.core.GameClock.now() < cooldownPenaltyUntil && cooldownPenaltyMult != 1.0; }
 
     public double getDamageMultiplierNow() {
-        return System.currentTimeMillis() < damageBuffUntil ? damageBuffMult : 1.0;
+        return com.pauljang.towerDefense.core.GameClock.now() < damageBuffUntil ? damageBuffMult : 1.0;
     }
 
     public double getCooldownMultiplierNow() {
-        return System.currentTimeMillis() < cooldownPenaltyUntil ? cooldownPenaltyMult : 1.0;
+        return com.pauljang.towerDefense.core.GameClock.now() < cooldownPenaltyUntil ? cooldownPenaltyMult : 1.0;
     }
 
     public int getUpgradeCost() {

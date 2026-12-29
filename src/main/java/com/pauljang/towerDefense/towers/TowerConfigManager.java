@@ -46,6 +46,16 @@ public class TowerConfigManager {
         }
         YamlConfiguration config = YamlConfiguration.loadConfiguration(file);
 
+        // The Beehive's "goliath" path is now "queen_bee". Carry over an older copy's stats, or the
+        // defaults below would add Queen Bee next to it as a third path.
+        ConfigurationSection oldPath = config.getConfigurationSection("beehive.paths.goliath");
+        if (oldPath != null) {
+            if (!config.isSet("beehive.paths.queen_bee")) {
+                config.createSection("beehive.paths.queen_bee", oldPath.getValues(true));
+            }
+            config.set("beehive.paths.goliath", null);
+        }
+
         // Fall back to the bundled towers.yaml for keys missing from an older user copy
         InputStream bundled = plugin.getResource("towers.yaml");
         if (bundled != null) {

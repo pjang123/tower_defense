@@ -31,17 +31,20 @@ public class Match {
     private final Map<String, Map<String, Long>> activeSpells = new HashMap<>();
     private final Map<String, ArmorStand> castleHolograms = new HashMap<>();
     private BossBar castleBossBar;
+    private MatchLog log; // null until the match goes live, or when match logging is off
     
     // Instance-specific entity management
     private final List<TDMob> activeMobs = new ArrayList<>();
     private final Map<String, Tower> placedTowers = new HashMap<>(); // PlotID -> Tower
 
-    // Match timing + per-player end-of-game stats
-    private long startTimeMillis = 0L;
-    private long endTimeMillis = 0L;
+    // Match timing (GameClock ticks) + per-player end-of-game stats
+    private long startTick = 0L;
+    private long endTick = 0L;
     private final Map<UUID, Integer> mobsSpawned = new HashMap<>();
     private final Map<UUID, Integer> mobsKilled = new HashMap<>();
     private final Map<UUID, Double> damageDealt = new HashMap<>();
+    private final Map<String, Double> mobDamageTaken = new HashMap<>(); // by arena, from towers, spells and players
+    private final Map<String, Double> castleDamageCarry = new HashMap<>(); // by arena, fractions not yet dealt
     private final Map<UUID, Integer> totalGoldEarned = new HashMap<>();
     private final Map<UUID, Integer> totalExpEarned = new HashMap<>();
 
@@ -49,9 +52,10 @@ public class Match {
     // (seconds-before-start; Long.MAX_VALUE = none announced yet), and the UUIDs of the spawned
     // Wither bosses so they can be ticked and cleaned up.
     private boolean armageddonActive = false;
+    private long armageddonStartTick;
     private long armageddonLastWarn = Long.MAX_VALUE;
     // Build-phase grace window: players are in the map and may place towers, but cannot spawn mobs and
-    // the wave/Armageddon clocks haven't started yet. Set to (now + 10s) when the match goes live.
+    // the wave/Armageddon clocks haven't started yet. Holds the tick it ends on: 10s after the match goes live.
     private long graceUntil = 0L;
     private final List<UUID> armageddonWithers = new ArrayList<>();
 
@@ -63,6 +67,13 @@ public class Match {
         int maxHealth = plugin.getConfig().getInt("game.max-castle-health", 1000);
         arenaHealth.put("1", maxHealth);
         arenaHealth.put("2", maxHealth);
+    }
+
+    void setLog(MatchLog log) { this.log = log; }
+    MatchLog getLog() { return log; }
+    /** Adds an event to this match's log file; see {@link MatchLog#event}. No-op when not logging. */
+    public void logEvent(String type, Object... keyValues) {
+        if (log != null) log.event(type, keyValues);
     }
 
     public UUID getMatchId() { return matchId; }
@@ -88,24 +99,40 @@ public class Match {
     public BossBar getCastleBossBar() { return castleBossBar; }
     public void setCastleBossBar(BossBar castleBossBar) { this.castleBossBar = castleBossBar; }
 
-    public long getStartTimeMillis() { return startTimeMillis; }
-    public void setStartTimeMillis(long startTimeMillis) { this.startTimeMillis = startTimeMillis; }
-    public long getEndTimeMillis() { return endTimeMillis; }
-    public void setEndTimeMillis(long endTimeMillis) { this.endTimeMillis = endTimeMillis; }
+    public long getStartTick() { return startTick; }
+    public void setStartTick(long startTick) { this.startTick = startTick; }
+    public long getEndTick() { return endTick; }
+    public void setEndTick(long endTick) { this.endTick = endTick; }
 
     public Map<UUID, Integer> getMobsSpawned() { return mobsSpawned; }
     public Map<UUID, Integer> getMobsKilled() { return mobsKilled; }
     public Map<UUID, Double> getDamageDealt() { return damageDealt; }
+    public Map<String, Double> getMobDamageTaken() { return mobDamageTaken; }
+
+    /** Turns fractional castle damage into whole hits, carrying the rest over to the next hit. */
+    public int wholeCastleDamage(String arena, double damage) {
+        double exact = damage + castleDamageCarry.getOrDefault(arena, 0.0);
+        int whole = (int) Math.floor(exact + 1e-9);
+        castleDamageCarry.put(arena, exact - whole);
+        return whole;
+    }
     public Map<UUID, Integer> getTotalGoldEarned() { return totalGoldEarned; }
     public Map<UUID, Integer> getTotalExpEarned() { return totalExpEarned; }
 
     public boolean isArmageddonActive() { return armageddonActive; }
-    public void setArmageddonActive(boolean armageddonActive) { this.armageddonActive = armageddonActive; }
+    public void setArmageddonActive(boolean armageddonActive) {
+        this.armageddonActive = armageddonActive;
+        this.armageddonStartTick = GameClock.now();
+    }
+    /** Minutes since Armageddon began, or 0 before it. */
+    public double getArmageddonMinutes() {
+        return armageddonActive ? (GameClock.now() - armageddonStartTick) / (60.0 * GameClock.TICKS_PER_SECOND) : 0;
+    }
 
     public long getGraceUntil() { return graceUntil; }
     public void setGraceUntil(long graceUntil) { this.graceUntil = graceUntil; }
     /** True during the post-teleport build phase: towers allowed, mob spawning blocked. */
-    public boolean isInGracePeriod() { return System.currentTimeMillis() < graceUntil; }
+    public boolean isInGracePeriod() { return GameClock.now() < graceUntil; }
     public long getArmageddonLastWarn() { return armageddonLastWarn; }
     public void setArmageddonLastWarn(long armageddonLastWarn) { this.armageddonLastWarn = armageddonLastWarn; }
     public List<UUID> getArmageddonWithers() { return armageddonWithers; }

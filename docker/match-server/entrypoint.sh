@@ -50,6 +50,18 @@ if [ -n "${TD_MATCH_ID:-}" ] && [ -z "${TD_VELOCITY_SECRET:-}" ]; then
   exit 78  # EX_CONFIG
 fi
 
+# The server caps mob health at 1024 by default, which would weaken most mob tiers (Warden tier 5 has
+# 40000). Raise it in every paper-global.yml we write.
+MOB_HEALTH_CONFIG="attributes:
+  overrides:
+    minecraft:max_health:
+      max: 100000.0"
+GLOBAL_CONFIG="${SERVER_DIR}/config/paper-global.yml"
+if [ ! -f "${GLOBAL_CONFIG}" ]; then
+  mkdir -p "${SERVER_DIR}/config"
+  printf '%s\n' "${MOB_HEALTH_CONFIG}" > "${GLOBAL_CONFIG}"
+fi
+
 # Velocity modern forwarding: only when a secret is supplied (otherwise the server runs standalone).
 # A partial paper-global.yml is fine — Paper backfills the remaining keys with defaults on load.
 if [ -n "${TD_VELOCITY_SECRET:-}" ]; then
@@ -64,6 +76,7 @@ proxies:
     enabled: true
     online-mode: true
     secret: '${_td_secret_yaml}'
+${MOB_HEALTH_CONFIG}
 EOF
   unset _td_secret_yaml
   echo "[entrypoint] Velocity modern forwarding enabled (secret supplied)." >&2

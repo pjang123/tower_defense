@@ -1,5 +1,6 @@
 package com.pauljang.towerDefense.towers;
 
+import com.pauljang.towerDefense.core.GameClock;
 import com.pauljang.towerDefense.TowerDefense;
 import com.pauljang.towerDefense.core.Match;
 import com.pauljang.towerDefense.TDKeys;
@@ -812,7 +813,7 @@ public class TowerManager {
             hit.removeIf(m -> Math.abs(m.getLocation().getY() - loc.getY()) > 3.0);
             if (!hit.isEmpty()) {
                 org.bukkit.NamespacedKey vulnKey = new org.bukkit.NamespacedKey(plugin, "td_vulnerable_until");
-                long until = System.currentTimeMillis() + 4000L;
+                long until = GameClock.now() + GameClock.seconds(4);
                 for (Mob mob : hit) {
                     mob.getPersistentDataContainer().set(vulnKey, org.bukkit.persistence.PersistentDataType.LONG, until);
                 }
@@ -977,8 +978,8 @@ public class TowerManager {
         String arena = plugin.getPlotConfigManager().getPlotArena(tower.getPlotId());
         tower.getSpawnedBees().removeIf(bee -> bee == null || !bee.isValid() || bee.isDead());
 
-        boolean goliath = "goliath".equals(tower.getPathId());
-        int cap = goliath ? 1 : plugin.getTowerConfigManager().getStat(
+        boolean queenBee = "queen_bee".equals(tower.getPathId());
+        int cap = queenBee ? 1 : plugin.getTowerConfigManager().getStat(
                 TowerType.BEEHIVE, tower.getPathId(), tower.getLevel(), "bee_count", 1);
 
         // Base Level 1 (default path) always fields a single starter bee.
@@ -1000,13 +1001,13 @@ public class TowerManager {
                             org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
                     // Stamp spawn time so the ticker can cull bees that get permanently stuck (e.g. on slabs).
                     b.getPersistentDataContainer().set(new org.bukkit.NamespacedKey(plugin, "td_spawn_time"),
-                            org.bukkit.persistence.PersistentDataType.LONG, System.currentTimeMillis());
+                            org.bukkit.persistence.PersistentDataType.LONG, GameClock.now());
                     try {
                         org.bukkit.Bukkit.getMobGoals().removeAllGoals(b);
                     } catch (Throwable ignored) {
                     }
                 });
-                if (goliath) {
+                if (queenBee) {
                     setEntityScale(bee, plugin.getTowerConfigManager().getStat(
                             TowerType.BEEHIVE, tower.getPathId(), tower.getLevel(), "scale", 2.0));
                 }
@@ -1025,11 +1026,11 @@ public class TowerManager {
             org.bukkit.entity.Bee bee = beeIt.next();
             index++;
 
-            // Swarm bees each take a different target; the single Goliath bee always uses the lead.
+            // Swarm bees each take a different target; the single Queen Bee always uses the lead.
             Mob assignedTarget = null;
             if (targetIndex < targets.size()) {
                 assignedTarget = targets.get(targetIndex);
-                if (!goliath) {
+                if (!queenBee) {
                     targetIndex++;
                 }
             }
@@ -1051,8 +1052,8 @@ public class TowerManager {
             // Timeout: if a bee has been alive >10s (e.g. stuck on a slab), cull it so the hive can respawn.
             long spawnTime = bee.getPersistentDataContainer().getOrDefault(
                     new org.bukkit.NamespacedKey(plugin, "td_spawn_time"),
-                    org.bukkit.persistence.PersistentDataType.LONG, System.currentTimeMillis());
-            if (System.currentTimeMillis() - spawnTime > 10000L) {
+                    org.bukkit.persistence.PersistentDataType.LONG, GameClock.now());
+            if (GameClock.now() - spawnTime > GameClock.seconds(10)) {
                 bee.remove();
                 beeIt.remove();
                 continue;
@@ -1209,6 +1210,11 @@ public class TowerManager {
         return progress;
     }
 
+    /** True when the vector has no usable horizontal direction (zero length or straight up/down). */
+    private static boolean isVertical(org.bukkit.util.Vector v) {
+        return v.getX() * v.getX() + v.getZ() * v.getZ() < 1.0e-4;
+    }
+
     private void shootTarget(Tower tower, Mob target) {
         double height = 2.5; // Default for 3-block multiblock
         if (tower.getStructureSize() != null) {
@@ -1220,8 +1226,8 @@ public class TowerManager {
 
         switch (tower.getType()) {
             case ARCHER -> {
-                // Breeze deflects single-target Archer projectiles.
-                if (target.getType() == org.bukkit.entity.EntityType.BREEZE) {
+                // Breeze deflects single-target Archer projectiles; Silverfish and Blazes are listed as immune.
+                if (target.getType() == org.bukkit.entity.EntityType.BREEZE || isMobImmuneToTower(target, "ARCHER")) {
                     start.getWorld().playSound(target.getLocation(), Sound.ITEM_SHIELD_BLOCK, 1f, 1f);
                     return;
                 }
@@ -1401,7 +1407,7 @@ public class TowerManager {
                     final com.pauljang.towerDefense.entities.TDMob finalTDMob = tdMob;
 
                     // Pause movement for 10 ticks (0.5 seconds) to let the teleport stick
-                    tdMob.setTeleportedUntil(System.currentTimeMillis() + 500);
+                    tdMob.setTeleportedUntil(GameClock.now() + 10);
 
                     // Defer teleport to next tick to avoid conflicts with movement system
                     org.bukkit.Bukkit.getScheduler().runTask(plugin, () -> {
@@ -1634,7 +1640,7 @@ public class TowerManager {
 
                 org.bukkit.NamespacedKey poisonDmgKey = TDKeys.POISON_DAMAGE;
                 org.bukkit.NamespacedKey poisonedUntilKey = TDKeys.POISONED_UNTIL;
-                long poisonEndTime = System.currentTimeMillis() + (poisonDur * 50L);
+                long poisonEndTime = GameClock.now() + poisonDur;
                 for (Mob mob : targets) {
                     if (isMobImmuneToTower(mob, "POISON")) {
                         continue; // Poison-immune mobs take no damage and show no ðŸ¤¢ indicator
@@ -1663,8 +1669,8 @@ public class TowerManager {
                     }
                     mob.damage(damage);
 
-                    // Freeze for slowDur ticks (50ms per tick)
-                    long freezeEndTime = System.currentTimeMillis() + (slowDur * 50L);
+                    // Freeze for slowDur ticks
+                    long freezeEndTime = GameClock.now() + slowDur;
                     mob.getPersistentDataContainer().set(freezeKey, org.bukkit.persistence.PersistentDataType.LONG, freezeEndTime);
 
                     // Apply slowness II to visually slow/halt animations and trigger the snowflake indicator
@@ -1738,7 +1744,13 @@ public class TowerManager {
                         com.pauljang.towerDefense.data.TDWaypoint prevWp = tdMob.getWaypointGraph().get(prevWpId);
 
                         if (prevWp != null && prevWp.getLocation() != null) {
-                            org.bukkit.util.Vector backDir = prevWp.getLocation().toVector().subtract(currentLoc.toVector()).normalize();
+                            org.bukkit.util.Vector backDir = prevWp.getLocation().toVector().subtract(currentLoc.toVector());
+                            if (isVertical(backDir) && tdMob.getNextWaypoint() != null) {
+                                // Standing right on the previous waypoint: point away from the next one instead.
+                                backDir = currentLoc.toVector().subtract(tdMob.getNextWaypoint().toVector());
+                            }
+                            if (isVertical(backDir)) return; // no direction to sweep in (normalize() would give NaN)
+                            backDir.normalize();
                             org.bukkit.util.Vector rightDir = new org.bukkit.util.Vector(-backDir.getZ(), 0, backDir.getX()).normalize();
 
                             double waveDamage = tower.getDamage() * 0.5;
@@ -1820,7 +1832,15 @@ public class TowerManager {
                         start.getWorld().playSound(target.getLocation(), Sound.ITEM_SHIELD_BLOCK, 1f, 1f);
                         return;
                     }
+                    // Vanilla ignores repeat hits for 10 ticks, which would swallow most of the Gatling's
+                    // shots. Bypass that window for this hit, then restore it so the Gatling neither
+                    // blocks nor helps the hits of other towers on the same mob.
+                    int noDamageTicks = target.getNoDamageTicks();
+                    double lastDamage = target.getLastDamage();
+                    target.setNoDamageTicks(0);
                     target.damage(tower.getDamage());
+                    target.setNoDamageTicks(noDamageTicks);
+                    target.setLastDamage(lastDamage);
                     drawParticleLine(start, target.getEyeLocation(), org.bukkit.Particle.CRIT);
                     // Fires up to 20x/s keep the click quiet
                     start.getWorld().playSound(start, Sound.BLOCK_LEVER_CLICK, 0.25f, 1.8f);
@@ -2394,7 +2414,7 @@ public class TowerManager {
 
             // Left-click "attack" on the Interaction: the server records it even though we cancel damage.
             org.bukkit.entity.Interaction.PreviousInteraction atk = b.interaction.getLastAttack();
-            if (atk != null && atk.getTimestamp() > b.spawnMillis && atk.getPlayer() != null) {
+            if (atk != null && atk.getTimestamp() >= b.spawnGameTime && atk.getPlayer() != null) {
                 org.bukkit.entity.Player clicker = atk.getPlayer().getPlayer();
                 if (clicker != null && (tower.getOwnerId() == null || tower.getOwnerId().equals(clicker.getUniqueId()))) {
                     it.remove();
@@ -2499,7 +2519,7 @@ public class TowerManager {
         long despawnTick = despawnTicks > 0 ? tick + despawnTicks : 0L;
         long autoCollectTick = autoTicks > 0 ? tick + autoTicks : 0L;
         tower.getGoldBarrels().add(new GoldBarrel(display, interaction, gold, gambling,
-                tick, despawnTick, autoCollectTick, System.currentTimeMillis()));
+                tick, despawnTick, autoCollectTick, world.getGameTime()));
 
         world.spawnParticle(org.bukkit.Particle.HAPPY_VILLAGER, displayLoc.clone().add(0.5, 0.5, 0.5), 10, 0.3, 0.4, 0.3, 0.0);
         world.playSound(displayLoc, Sound.BLOCK_BARREL_OPEN, 0.6f, 1.4f);
@@ -2604,11 +2624,11 @@ public class TowerManager {
             gamblingEventFeedback(player, loc, ChatColor.RED, "Snake Eyes",
                     "You feel weakened... (Weakness 6s)", Sound.ENTITY_WITCH_AMBIENT, false);
         } else if (e < 1700) {                  // 7.0%   minor tower damage buff (good)
-            applyOwnerTowerDamageBuff(tower, 1.25, 15_000L);
+            applyOwnerTowerDamageBuff(tower, 1.25, GameClock.seconds(15));
             gamblingEventFeedback(player, loc, ChatColor.GREEN, "Lucky Streak",
                     "Your towers deal +25% damage for 15s!", Sound.BLOCK_NOTE_BLOCK_BELL, true);
         } else if (e < 2300) {                  // 6.0%   minor cooldown penalty (bad)
-            applyOwnerTowerCooldownPenalty(tower, 1.5, 12_000L);
+            applyOwnerTowerCooldownPenalty(tower, 1.5, GameClock.seconds(12));
             gamblingEventFeedback(player, loc, ChatColor.RED, "Rusted Gears",
                     "Your towers fire 50% slower for 12s!", Sound.BLOCK_ANVIL_LAND, false);
         } else if (e < 2700) {                  // 4.0%   small mob wave to own path (bad)
@@ -2616,7 +2636,7 @@ public class TowerManager {
             gamblingEventFeedback(player, loc, ChatColor.RED, "Bad Beat",
                     sent + " mob(s) breach your own path!", Sound.ENTITY_ZOMBIE_AMBIENT, false);
         } else if (e < 2850) {                  // 1.5%   major tower damage buff (good, strong)
-            applyOwnerTowerDamageBuff(tower, 1.75, 25_000L);
+            applyOwnerTowerDamageBuff(tower, 1.75, GameClock.seconds(25));
             gamblingEventFeedback(player, loc, ChatColor.GOLD, "Hot Hand",
                     "Your towers deal +75% damage for 25s!", Sound.UI_TOAST_CHALLENGE_COMPLETE, true);
         } else if (e < 2950) {                  // 1.0%   major weakness (bad, strong)
@@ -2624,7 +2644,7 @@ public class TowerManager {
             gamblingEventFeedback(player, loc, ChatColor.DARK_RED, "Cursed",
                     "A heavy curse saps your strength! (Weakness II 12s)", Sound.ENTITY_WITHER_SPAWN, false);
         } else if (e < 2990) {                  // 0.4%   severe cooldown penalty (bad, strong)
-            applyOwnerTowerCooldownPenalty(tower, 2.5, 18_000L);
+            applyOwnerTowerCooldownPenalty(tower, 2.5, GameClock.seconds(18));
             gamblingEventFeedback(player, loc, ChatColor.DARK_RED, "Seized Up",
                     "Your towers grind to a crawl for 18s!", Sound.BLOCK_ANVIL_DESTROY, false);
         } else {                                // 0.1%   large mob wave (bad, strong)
@@ -2645,26 +2665,26 @@ public class TowerManager {
     }
 
     /** Applies a temporary damage multiplier to every tower owned by this tower's owner in its arena. */
-    private void applyOwnerTowerDamageBuff(Tower source, double multiplier, long durationMillis) {
+    private void applyOwnerTowerDamageBuff(Tower source, double multiplier, long durationTicks) {
         java.util.UUID owner = source.getOwnerId();
         if (owner == null) return;
         String arena = plugin.getPlotConfigManager().getPlotArena(source.getPlotId());
         for (Tower t : placedTowers.values()) {
             if (!owner.equals(t.getOwnerId())) continue;
             if (!arena.equals(plugin.getPlotConfigManager().getPlotArena(t.getPlotId()))) continue;
-            t.applyDamageBuff(multiplier, durationMillis);
+            t.applyDamageBuff(multiplier, durationTicks);
         }
     }
 
     /** Applies a temporary cooldown multiplier (>1 = slower) to all of the owner's towers in its arena. */
-    private void applyOwnerTowerCooldownPenalty(Tower source, double multiplier, long durationMillis) {
+    private void applyOwnerTowerCooldownPenalty(Tower source, double multiplier, long durationTicks) {
         java.util.UUID owner = source.getOwnerId();
         if (owner == null) return;
         String arena = plugin.getPlotConfigManager().getPlotArena(source.getPlotId());
         for (Tower t : placedTowers.values()) {
             if (!owner.equals(t.getOwnerId())) continue;
             if (!arena.equals(plugin.getPlotConfigManager().getPlotArena(t.getPlotId()))) continue;
-            t.applyCooldownPenalty(multiplier, durationMillis);
+            t.applyCooldownPenalty(multiplier, durationTicks);
         }
     }
 
@@ -2691,13 +2711,13 @@ public class TowerManager {
 
     /**
      * Temporarily disables (EMPs) every tower on {@code arena} within {@code radius} of {@code center}
-     * for {@code durationMillis}. Used by the Tier 5 Charged Creeper death blast. Reuses the existing
+     * for {@code durationTicks}. Used by the Tier 5 Charged Creeper death blast. Reuses the existing
      * isDisabled() display path, so affected towers show the standard "[DISABLED EMP]" hologram and stop
      * firing until the window elapses.
      */
-    public void empTowersNear(String arena, Location center, double radius, long durationMillis) {
+    public void empTowersNear(String arena, Location center, double radius, long durationTicks) {
         if (center == null || center.getWorld() == null) return;
-        long until = System.currentTimeMillis() + durationMillis;
+        long until = GameClock.now() + durationTicks;
         int disabled = 0;
         for (Tower tower : getPlacedTowers().values()) {
             if (tower.isArmageddonDisabled()) continue; // permanently down already
@@ -2717,7 +2737,7 @@ public class TowerManager {
             for (Player p : org.bukkit.Bukkit.getOnlinePlayers()) {
                 if (arena.equals(plugin.getGameManager().getPlayerArena(p.getUniqueId()))) {
                     p.sendMessage(ChatColor.DARK_GREEN + "" + ChatColor.BOLD + "[Charged Creeper] "
-                            + ChatColor.RED + disabled + " tower(s) disabled for " + (durationMillis / 1000) + "s!");
+                            + ChatColor.RED + disabled + " tower(s) disabled for " + GameClock.toSecondsCeil(durationTicks) + "s!");
                 }
             }
         }
@@ -2987,7 +3007,7 @@ public class TowerManager {
             ChatColor.GRAY + "Attack Speed: " + ChatColor.YELLOW + beeSpeed + "s",
             "",
             ChatColor.GRAY + "Spawns a basic bee to attack mobs.",
-            ChatColor.GREEN + "Upgrades into Goliath or Swarm paths at Level 2."
+            ChatColor.GREEN + "Upgrades into Queen Bee or Swarm paths at Level 2."
         ));
 
         // Build slot 19: Gold Tower (economy)
@@ -3130,7 +3150,7 @@ public class TowerManager {
             case "scatter" -> Material.ARROW;
             case "bigger_bombs" -> Material.TNT;
             case "landmines" -> Material.STONE_PRESSURE_PLATE;
-            case "goliath" -> Material.HONEY_BLOCK;
+            case "queen_bee" -> Material.HONEY_BLOCK;
             case "swarm" -> Material.BEE_SPAWN_EGG;
             case "high_roller" -> Material.GOLD_INGOT;
             case "syndicate" -> Material.CHEST;
@@ -3147,7 +3167,7 @@ public class TowerManager {
                     + plugin.getTowerConfigManager().getStat(type, path, level, "radius", 3.5) + " blocks");
             case "landmines" -> lore.add(ChatColor.GRAY + "Max Active Mines: " + ChatColor.YELLOW
                     + plugin.getTowerConfigManager().getStat(type, path, level, "mine_count", 3));
-            case "goliath" -> lore.add(ChatColor.GRAY + "Bee Scale: " + ChatColor.YELLOW
+            case "queen_bee" -> lore.add(ChatColor.GRAY + "Bee Scale: " + ChatColor.YELLOW
                     + plugin.getTowerConfigManager().getStat(type, path, level, "scale", 2.0) + "x");
             case "swarm" -> lore.add(ChatColor.GRAY + "Max Bees: " + ChatColor.YELLOW
                     + plugin.getTowerConfigManager().getStat(type, path, level, "bee_count", 1));
