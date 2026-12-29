@@ -9,7 +9,12 @@ A set of values is a dict. Everything except castle_health and kill_gold multipl
   kill_gold                   gold for a kill, as a percentage of the mob's price
   armageddon_growth           percent more mob health for every minute of Armageddon
   skull_doubling              minutes of Armageddon in which Withers double their pace; 0 is a steady pace
-  tower_price, tower_power    one tower's prices and damage; "turret:gatling" covers that path's upgrades only
+  repair_percent              what repairing a tower disabled by a Wither costs, as a percentage of everything paid for the tower
+  unlock_cost                 EXP to unlock mob tiers
+  tower_price, tower_power    one tower's prices and damage; "turret:gatling" covers that path's upgrades only,
+                              and "turret:gatling@4" only its level 4, on top of that
+                              Ice, Prismarine and Chorus do no damage, so there tower_power scales how long
+                              they freeze or slow and how far they teleport
   mob_price, mob_power        one mob's price and health
 """
 import re
@@ -19,7 +24,8 @@ import time
 from . import servers
 
 ORIGINAL = {"castle_health": 1000, "tower_damage": 1.0, "mob_health": 1.0, "mob_damage": 1.0, "sword_damage": 1.0, "bow_damage": 1.0,
-            "late_income": 1.0, "kill_gold": 20, "armageddon_growth": 0, "skull_doubling": 0, "tower_price": {}, "tower_power": {}, "mob_price": {}, "mob_power": {}}
+            "late_income": 1.0, "kill_gold": 20, "armageddon_growth": 0, "skull_doubling": 0, "repair_percent": 0,
+            "unlock_cost": 1.0, "tower_price": {}, "tower_power": {}, "mob_price": {}, "mob_power": {}}
 RESOURCES = servers.REPO / "src" / "main" / "resources"
 MOB_FILE = servers.REPO / "docker" / "match-server" / "mob_upgrades_polymorphic.csv"
 GAME_FILES = [RESOURCES / "config.yml", RESOURCES / "towers.yaml", MOB_FILE]  # where the game's numbers live
@@ -71,17 +77,18 @@ def config(text, values):
     text = _set(text, "sword-damage-multiplier", values["sword_damage"])
     text = _set(text, "bow-damage-multiplier", values["bow_damage"])
     text = _set(text, "kill-gold-percent", values["kill_gold"])
-    if values.get("armageddon_growth"):  # runs saved before this setting existed do not have it
-        text = _set(text, "armageddon-mob-growth", values["armageddon_growth"])
-    if values.get("skull_doubling"):
-        text = _set(text, "armageddon-skull-doubling-minutes", values["skull_doubling"])
+    for key, setting in (("armageddon_growth", "armageddon-mob-growth"), ("skull_doubling", "armageddon-skull-doubling-minutes"),
+                         ("repair_percent", "armageddon-repair-cost-percent"),
+                         ("unlock_cost", "mob-unlock-cost-multiplier")):
+        if values.get(key, ORIGINAL[key]) != ORIGINAL[key]:  # runs from before a setting existed do not have it
+            text = _set(text, setting, values[key])
     for level in (3, 4):
         text = re.sub(rf"(?m)^(    level{level}-income:) (\d+)", lambda m: f"{m[1]} {round(int(m[2]) * values['late_income'])}", text)
     return text
 
 
 def towers(text, values):
-    tower = path = None
+    tower = path = level = None
     lines = text.split("\n")
     for i, line in enumerate(lines):
         if m := re.match(r"(\w+):\s*$", line):
@@ -90,16 +97,23 @@ def towers(text, values):
             path = None
         elif m := re.match(r"    ([a-z_]+):\s*$", line):
             path = m[1]
+        elif m := re.match(r"\s+(\d):\s*$", line):
+            level = m[1]
         elif m := re.match(r"(\s+)(cost|damage): ([\d.]+)(\s*)$", line):
             name = f"{tower}:{path}" if path else tower
             if m[2] == "cost":
-                factor = values["tower_price"].get(name, 1)
+                factor = values["tower_price"].get(name, 1) * values["tower_price"].get(f"{name}@{level}", 1)
                 new = max(5, 5 * round(int(m[3]) * factor / 5))
             else:
-                factor = values["tower_power"].get(name, 1) * values["tower_damage"]
+                factor = values["tower_power"].get(name, 1) * values["tower_power"].get(f"{name}@{level}", 1) * values["tower_damage"]
                 new = round(float(m[3]) * factor, 2)
             if factor != 1:
                 lines[i] = f"{m[1]}{m[2]}: {new}{m[4]}"
+        elif m := re.match(r"(\s+)(freeze_duration|slowness_duration|teleport_back): ([\d.]+)(\s*)$", line):
+            factor = values["tower_power"].get(tower, 1) * values["tower_power"].get(f"{tower}@{level}", 1)
+            if factor != 1:
+                new = float(m[3]) * factor
+                lines[i] = f"{m[1]}{m[2]}: {round(new, 1) if '.' in m[3] else round(new)}{m[4]}"
     return "\n".join(lines)
 
 

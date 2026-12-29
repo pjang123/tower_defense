@@ -43,7 +43,7 @@ It balances around players better than about 75% of the others. The settings are
 Your game does not change until you say so:
 
 ```
-python run.py apply C:\Users\you\td-sim\results\<balance folder>
+python run.py apply C:\Users\you\td-sim\results\<folder of a balance or learn run>
 python run.py restore
 ```
 
@@ -62,6 +62,12 @@ Every run writes `~/td-sim/results.html`. Open it in a browser; it reloads itsel
 
 While a run is going, open `~/td-sim/live.html` in a browser. It shows all matches from above, sped up.
 
+### Bot names
+
+"Gatling + Spider #12" mostly builds Gatling Towers and prefers to send Spiders; the number tells apart bots that
+play alike. It is only a summary: bots build other towers too, and send other mobs when those counter the enemy.
+"Beginner:" marks bots that never improve, and "(dealt)" bots that got random towers and mobs for a fair test.
+
 ### Learning
 
 ```
@@ -77,6 +83,8 @@ python run.py learn --generations 8
 At the end, the learned players meet beginners they have never seen, and each other. `learn.md` has the
 results, and `players.json` the players; `--from <players.json>` continues from there. Learning only adjusts
 what the scripted player can already do. It can't invent a new kind of move.
+
+`--include chorus dripstone` adds players built around those towers, for example after changing what a tower does.
 
 ### Watching a match
 
@@ -125,10 +133,21 @@ python run.py ai --local gemma4:12b --matches 10 --seed 100 --notebook read    t
 python run.py ai --local gemma4:12b --matches 10 --seed 100 --notebook off     the same opponents without them
 ```
 
+### Measuring every tower
+
+```
+python run.py towers
+python run.py towers --only ice chorus
+```
+
+One tower of each level stands alone while 1 and then 10 mobs walk past. The table shows the damage it really did,
+also per 1000 gold, and how many seconds later the mobs reached the castle on average. Takes about 5 minutes; `--workers 4`
+makes it two. It says why a tower wins or loses; whether it does still comes from the fair matches.
+
 ### Testing single changes
 
 ```
-python run.py compare --from C:\Users\you\td-sim\results\<balance folder>
+python run.py compare --from C:\Users\you\td-sim\results\<folder of a balance or learn run>
 ```
 
 Plays the same matchups on the original numbers and on each change listed in `CHANGES` in `tdsim/compare.py`.
@@ -140,7 +159,14 @@ Every bot reads the menu text of all towers and all mob tiers (`works_on()` in `
 
 - sends mobs that at most half of the enemy's firepower works on, also if they are not on its own list,
 - saves XP for a tier that would be a much better counter, such as invisible Spiders,
-- builds towers that work on what is attacking it, if too few of its own do.
+- builds towers that work on what is attacking it, if too few of its own do. Towers that hit several mobs at once
+  count for more against the big groups it has seen.
+
+Most bots also have a "holder": a Chorus, Ice or Prismarine Tower they add for every five towers that do damage.
+Learning can change which one, or drop it.
+
+Each bot also has a targeting mode for the towers it builds (`aim`), such as "strong" for Dripstone. Learning changes
+these too. In fair matches, towers a bot has no mode for stay on "first".
 
 What it did is saved under `counters` in each match file. If you change an ability's menu text, check `works_on()`.
 

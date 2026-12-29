@@ -309,6 +309,8 @@ public final class SimBridge extends JavaPlugin implements Listener {
             if (center == null || bounds == null) continue;
             JsonObject plot = new JsonObject();
             plot.addProperty("size", Math.abs(bounds[1].getBlockX() - bounds[0].getBlockX()) + 1);
+            plot.addProperty("x", center.getX());
+            plot.addProperty("z", center.getZ());
             JsonObject near = new JsonObject();
             for (int radius : new int[]{8, 12, 16}) {
                 int count = 0;
@@ -388,15 +390,16 @@ public final class SimBridge extends JavaPlugin implements Listener {
             unlocked.addProperty(chain, best);
         }
         v.add("mob_tiers_unlocked", unlocked);
-        v.add("my_towers", towers(mine));
-        v.add("enemy_towers", towers(theirs));
+        v.add("my_towers", towers(mine, playing.get(i).player()));
+        v.add("enemy_towers", towers(theirs, null));
         v.add("mobs_attacking_me", mobs(mine));
         v.add("mobs_attacking_enemy", mobs(theirs));
         v.add("new_tower_menus", newTowerMenus(i, mine));
         return v;
     }
 
-    private JsonObject towers(String arena) {
+    /** `owner` also gets what repairing a withered tower costs, from its menu. */
+    private JsonObject towers(String arena, Player owner) {
         JsonObject all = new JsonObject();
         for (Tower t : td.getTowerManager().getPlacedTowers().values()) {
             if (!arena.equals(td.getPlotConfigManager().getPlotArena(t.getPlotId()))) continue;
@@ -404,8 +407,15 @@ public final class SimBridge extends JavaPlugin implements Listener {
             o.addProperty("tower", t.getType().name().toLowerCase());
             o.addProperty("path", t.getPathId());
             o.addProperty("level", t.getLevel());
-            if (t.isArmageddonDisabled()) o.addProperty("withered", true);
-            else if (t.isDisabled()) o.addProperty("disabled", true);
+            if (owner != null && TowerManager.usesTargeting(t)) o.addProperty("mode", t.getTargetingMode().name().toLowerCase());
+            if (t.isArmageddonDisabled()) {
+                o.addProperty("withered", true);
+                if (owner != null) {
+                    td.getTowerManager().openManageTowerGUI(owner, t.getPlotId());
+                    o.addProperty("repair", text(top(owner), 11));
+                    owner.closeInventory();
+                }
+            } else if (t.isDisabled()) o.addProperty("disabled", true);
             all.add(t.getPlotId(), o);
         }
         return all;
@@ -413,13 +423,15 @@ public final class SimBridge extends JavaPlugin implements Listener {
 
     /** Living mobs in a lane, grouped the way a player sees them: what they are and how far they have got. */
     private JsonArray mobs(String arena) {
-        Map<String, double[]> groups = new TreeMap<>(); // count, furthest position, total health
+        Map<String, double[]> groups = new TreeMap<>(); // count, furthest position, total health, sum of positions
         for (TDMob mob : match.getActiveMobs()) {
             if (!arena.equals(mob.getArena()) || !mob.getEntity().isValid()) continue;
             boolean unseen = mob.getEntity().hasPotionEffect(org.bukkit.potion.PotionEffectType.INVISIBILITY);
-            double[] g = groups.computeIfAbsent((unseen ? "invisible " : "") + mob.getEntity().getType().name().toLowerCase(), k -> new double[3]);
+            double[] g = groups.computeIfAbsent((unseen ? "invisible " : "") + mob.getEntity().getType().name().toLowerCase(), k -> new double[4]);
             g[0]++;
-            g[1] = Math.max(g[1], closest(arena, mob.getEntity().getLocation()).fromStart / laneLength(arena));
+            double position = closest(arena, mob.getEntity().getLocation()).fromStart / laneLength(arena);
+            g[1] = Math.max(g[1], position);
+            g[3] += position;
             g[2] += mob.getEntity().getHealth();
         }
         JsonArray list = new JsonArray();
@@ -428,6 +440,7 @@ public final class SimBridge extends JavaPlugin implements Listener {
             o.addProperty("mob", type);
             o.addProperty("count", (int) g[0]);
             o.addProperty("furthest", round(g[1]));
+            o.addProperty("average", g[3] / g[0]);
             o.addProperty("total_health", (int) g[2]);
             list.add(o);
         });

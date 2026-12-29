@@ -2,25 +2,36 @@
 import json
 import random
 import statistics
+from dataclasses import replace
 
 from . import page
 from .pool import Pool
 from .report import interval, pct, table
-from .strategies import MOBS, PATHS, SELLING, TOWERS, WEAPONS, ScriptedPlayer, Strategy, random_strategy
+from .strategies import AIMS, HOLDERS, MOBS, PATHS, SELLING, TOWERS, WEAPONS, Names, ScriptedPlayer, Strategy, random_strategy
 
 # The numbers learning may change, and how far.
 LIMITS = {"share": (0.1, 0.95), "save": (5, 150), "early_defence": (0, 240), "upgrades": (0.1, 1),
           "spell_danger": (0.3, 1), "spell_spare": (200, 2000), "panic": (0.4, 1.01), "opening_wave": (37, 300)}
 
 
-def as_player(strategy, name):
+def as_player(strategy, names, start=""):
     """Writes out a table-based strategy as a player with its own numbers."""
     p = ScriptedPlayer(strategy)
-    return Strategy("learned", "learned", "learned", strategy.weapon, strategy.selling, strategy.seed, name,
-                    {"mix": dict(p.mix), "mobs": list(p.mobs), "plan": dict(p.plan)})
+    tuned = {"mix": dict(p.mix), "mobs": list(p.mobs), "plan": dict(p.plan)}
+    return Strategy("learned", "learned", "learned", strategy.weapon, strategy.selling, strategy.seed, names.new(tuned, start), tuned)
 
 
-def child(a, b, name, rng):
+def load_players(file):
+    """Players saved by an earlier run. They keep their names, unless those are from before names said anything."""
+    players = [Strategy(**s) for s in json.loads(file.read_text(encoding="utf-8"))]
+    names = Names(p.name for p in players)
+    for i, p in enumerate(players):
+        p.tuned["plan"].setdefault("holder", HOLDERS[i % len(HOLDERS)])  # players from before this existed
+        p.tuned["plan"].setdefault("aim", {})
+    return [p if "#" in p.name else replace(p, name=names.new(p.tuned)) for p in players]
+
+
+def child(a, b, names, rng):
     """Takes each part from one parent or the other, then changes a few things."""
     mix = dict(rng.choice([a, b]).tuned["mix"])
     mobs = list(rng.choice([a, b]).tuned["mobs"])
@@ -30,6 +41,10 @@ def child(a, b, name, rng):
             plan[k] = round(min(high, max(low, plan[k] + rng.gauss(0, 0.15) * (high - low))), 2)
     if rng.random() < 0.15:
         plan["xp"] = rng.sample(plan["xp"], 3)
+    if rng.random() < 0.15:
+        plan["holder"] = rng.choice(HOLDERS)
+    if rng.random() < 0.35:
+        plan["aim"] = {**plan["aim"], rng.choice(list(mix)).split(":")[0]: rng.choice(AIMS)}
     if rng.random() < 0.5:
         tower = rng.choice(list(mix))
         change = rng.choice(["add", "drop", "weight"])
@@ -49,7 +64,13 @@ def child(a, b, name, rng):
     return Strategy("learned", "learned", "learned",
                     rng.choice(WEAPONS) if rng.random() < 0.15 else weapon,
                     rng.choice(SELLING) if rng.random() < 0.15 else selling,
-                    rng.randrange(1 << 30), name, {"mix": mix, "mobs": mobs, "plan": plan})
+                    rng.randrange(1 << 30), names.new({"mix": mix, "mobs": mobs}), {"mix": mix, "mobs": mobs, "plan": plan})
+
+
+def built_around(player, tower, names):
+    """The same player, but mostly building this tower."""
+    tuned = {**player.tuned, "mix": {**player.tuned["mix"], tower: 1 + max(player.tuned["mix"].values())}}
+    return replace(player, name=names.new(tuned), tuned=tuned)
 
 
 def score(record):
@@ -82,10 +103,13 @@ def learn(args, folder, maps):
 
     beginners = [random_strategy(rng) for _ in range(5)]  # the same for every generation; only for measuring
     if args.source:
-        kept = [Strategy(**s) for s in json.loads(args.source.read_text(encoding="utf-8"))]
-        population = kept + [child(*rng.choices(kept, k=2), f"g1-{n}", rng) for n in range(args.population - len(kept))]
+        kept = load_players(args.source)
+        names = Names(p.name for p in kept)
+        kept += [built_around(rng.choice(kept), tower, names) for tower in args.include for _ in range(3)]
+        population = kept + [child(*rng.choices(kept, k=2), names, rng) for _ in range(args.population - len(kept))]
     else:
-        population = [as_player(random_strategy(rng), f"g1-{n}") for n in range(args.population)]
+        names = Names()
+        population = [as_player(random_strategy(rng), names) for _ in range(args.population)]
     champions, rows = [], []
     try:
         pool.start()
@@ -110,8 +134,8 @@ def learn(args, folder, maps):
             print(f"Generation {generation}: best {best.name}, beats fixed beginners {rows[-1][3]}, "
                   f"median match {rows[-1][4]} min", flush=True)
             page.write(folder, f"Learning: generation {generation} of {args.generations} done. Balancing has not started")
-            population = survivors + [child(*rng.sample(survivors, 2), f"g{generation + 1}-{n}", rng)
-                                      for n in range(args.population - len(survivors))]
+            population = survivors + [child(*rng.sample(survivors, 2), names, rng)
+                                      for _ in range(args.population - len(survivors))]
 
         top = survivors[:5]
         fresh = [random_strategy(rng) for _ in range(max(1, args.check // 2))]

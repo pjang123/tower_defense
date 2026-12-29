@@ -43,6 +43,8 @@ ACTIONS = {
     "upgrade": ("Upgrade a tower, or repair a withered one. `path` is only used when its menu offers paths; "
                 "otherwise leave it empty.", {"plot": PLOT, "path": TEXT}),
     "sell": ("Sell a tower.", {"plot": PLOT}),
+    "target": ("Choose which mob in range a tower shoots. Only for towers that show a mode.",
+               {"plot": PLOT, "mode": {"type": "string", "enum": ["first", "last", "strong", "weak", "close"]}}),
     "queue": ("Buy mobs to send. They wait until you use send.", {"mob": TEXT, "tier": NUMBER, "count": NUMBER}),
     "send": ("Send the mobs you queued.", {}),
     "unlock": ("Unlock a mob tier with XP.", {"mob": TEXT, "tier": NUMBER}),

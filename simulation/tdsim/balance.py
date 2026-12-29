@@ -23,10 +23,10 @@ from collections import defaultdict
 from dataclasses import replace
 
 from . import page, values as game
-from .learn import as_player, child, score
+from .learn import as_player, child, load_players, score
 from .pool import Pool
 from .report import TARGET_MINUTES
-from .strategies import MOBS, PATHS, TOWERS, Strategy, ai_strategy, random_strategy
+from .strategies import MOBS, PATHS, TOWERS, Names, ai_strategy, describe, random_strategy
 
 MATCHES = {"ranking": 10, "target": 20, "fair": 20}
 SKILL = 0.75            # balance around players better than this share of all players
@@ -51,8 +51,9 @@ BEGINNERS = 8           # players that never improve, so "better than 75%" keeps
 def dealt(player, rng):
     """The same player with random towers and mobs."""
     mix = {t + (":" + rng.choice(PATHS[t]) if t in PATHS else ""): rng.randint(1, 3) for t in rng.sample(TOWERS, 3)}
-    return replace(player, defence="random", attack="random", name=player.name + " (dealt)",
-                   tuned={**player.tuned, "mix": mix, "mobs": rng.sample(MOBS, 2)})
+    tuned = {**player.tuned, "mix": mix, "mobs": rng.sample(MOBS, 2),
+             "plan": {**player.tuned["plan"], "holder": ""}}  # only what was dealt
+    return replace(player, defence="random", attack="random", name=describe(tuned) + " (dealt)", tuned=tuned)
 
 
 def band(field, rating):
@@ -196,11 +197,11 @@ def balance(args, folder, maps):
         shutil.copytree(args.values.parent / "starting-numbers", source)
     else:
         game.copy_originals(source)
-    field = [as_player(random_strategy(rng), f"beginner-{n + 1}") for n in range(BEGINNERS)]
-    learned = [Strategy(**s) for s in json.loads(args.source.read_text(encoding="utf-8"))] if args.source else []
-    learned = [replace(p, name=f"learned-{n + 1}") for n, p in enumerate(learned)]
-    seeds = learned or [as_player(random_strategy(rng), f"start-{n + 1}") for n in range(4)]
-    field += learned + [child(*rng.sample(seeds, 2), f"new-{n + 1}", rng) for n in range(args.players - BEGINNERS - len(learned))]
+    learned = load_players(args.source) if args.source else []
+    names = Names(p.name for p in learned)
+    field = [as_player(random_strategy(rng), names, "Beginner: ") for _ in range(BEGINNERS)]
+    seeds = learned or [as_player(random_strategy(rng), names) for _ in range(4)]
+    field += learned + [child(*rng.sample(seeds, 2), names, rng) for _ in range(args.players - BEGINNERS - len(learned))]
     if args.ai:
         field.append(ai_strategy(args.ai))
     rating = defaultdict(lambda: 1000.0)
@@ -253,10 +254,10 @@ def balance(args, folder, maps):
             (folder / "values.json").write_text(json.dumps(values, indent=1), encoding="utf-8")
             (folder / "history.json").write_text(json.dumps(history, indent=1), encoding="utf-8")
             # The weakest improvable players make way for variations of the best, so players adapt to the new numbers.
-            ranked = sorted((p for p in field if not p.name.startswith("beginner") and not p.ai), key=lambda p: rating[p.name])
+            ranked = sorted((p for p in field if not p.name.startswith("Beginner") and not p.ai), key=lambda p: rating[p.name])
             for old in ranked[:3]:
                 a, b = rng.sample(ranked[-5:], 2)
-                fresh = child(a, b, f"round{n}-{len(rating)}", rng)
+                fresh = child(a, b, names, rng)
                 rating[fresh.name] = (rating[a.name] + rating[b.name]) / 2 - 50
                 field[field.index(old)] = fresh
             (folder / "players.json").write_text(json.dumps([p.as_dict() for p in ranked[-5:]], indent=1), encoding="utf-8")

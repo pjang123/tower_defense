@@ -6,6 +6,7 @@ from the menu text while playing, never from the config files.
 
 To add a strategy, add a line to one of the tables below.
 """
+import math
 import random
 import re
 from collections import Counter
@@ -32,6 +33,8 @@ DEFENCES = {
     "boosted": {"redstone": 1, "archer": 4, "turret:gatling": 2},
     "golems": {"golem": 2, "archer": 2},
     "gold_economy": {"gold:syndicate": 2, "archer": 3},
+    "send_back": {"chorus": 1, "fire": 2, "archer": 2},
+    "spikes": {"dripstone": 3, "archer": 1},
 }
 # Which mobs to send. The player buys whichever gives the most health for its price, as shown in the menu.
 ATTACKS = {
@@ -58,7 +61,11 @@ SELLING = ["keep", "relocate"]
 # Habits every scripted player shares. Learning adjusts these along with the numbers in ECONOMIES.
 # spell_danger: how far down the lane (0-1) mobs get before a defensive spell. spell_spare: gold needed for it.
 # panic: how far mobs get before all gold goes to defence. opening_wave: gold per wave until income is upgraded.
-HABITS = dict(spell_danger=0.6, spell_spare=400, panic=0.75, opening_wave=40)
+# holder: a tower that only wins time, added to any mix once there are enough others behind it; "" for none.
+HOLDERS = ["chorus", "ice", "prismarine", ""]
+# aim: tower -> the mob it shoots first. Towers that are not in it stay on "first", as they are when built.
+AIMS = ["first", "last", "strong", "weak", "close"]
+HABITS = dict(spell_danger=0.6, spell_spare=400, panic=0.75, opening_wave=40, holder="", aim={})
 # Reading the menus: a mob counters the enemy if at most this share of their firepower works on it, and we need
 # more of the right towers if less than this share of ours works on what is attacking us.
 COUNTER_SHARE = 0.5
@@ -81,10 +88,30 @@ class Strategy:
     def label(self):
         if self.name:
             return self.name
-        return f"{self.defence} + {self.attack} + {self.economy} + {self.weapon} + {self.selling}"
+        towers, mobs = ("random towers" if self.defence == "random" else self.defence.replace("_", " "),
+                        "random mobs" if self.attack == "random" else self.attack.replace("_", " "))
+        text = f"{towers} + {mobs} ({self.economy.replace('_', ' ')}, {self.weapon}{', moves towers' if self.selling == 'relocate' else ''})"
+        return text[0].upper() + text[1:]
 
     def as_dict(self):
         return asdict(self)
+
+
+def describe(tuned):
+    """A player's main tower and first mob, such as "Gatling + Spider"."""
+    tower = max(tuned["mix"], key=tuned["mix"].get).split(":")[-1]
+    return " + ".join(x.replace("_", " ").title() for x in (tower, tuned["mobs"][0]))
+
+
+class Names:
+    """Gives players names such as "Gatling + Spider #12". No number is used twice, also not one in `taken`."""
+
+    def __init__(self, taken=()):
+        self.last = max((int(m[1]) for n in taken if (m := re.search(r"#(\d+)", n))), default=0)
+
+    def new(self, tuned, start=""):
+        self.last += 1
+        return f"{start}{describe(tuned)} #{self.last}"
 
 
 def ai_strategy(model):
@@ -142,7 +169,8 @@ class ScriptedPlayer:
         else:
             self.mix = dict(DEFENCES[strategy.defence])
         self.mobs = rng.sample(MOBS, rng.randint(1, 3)) if strategy.attack == "random" else ATTACKS[strategy.attack]
-        self.plan = {**HABITS, **ECONOMIES[strategy.economy]}
+        self.plan = {**HABITS, **ECONOMIES[strategy.economy], "holder": rng.choice(HOLDERS)}
+        self.plan["aim"] = {t.split(":")[0]: rng.choice(AIMS) for t in self.mix}
 
     def start(self, info, index):
         self.plots = info["plots"][index]
@@ -150,7 +178,7 @@ class ScriptedPlayer:
         self.price, self.range = {}, {}
         for tower, text in info["tower_menu"].items():
             self.price[tower] = number(r"Cost: (\d+)", text)
-            self.range[tower] = number(r"Range: ([\d.]+)", text, 10)
+            self.range[tower] = number(r"(?:Range|Boost Radius): ([\d.]+)", text, 10)
         self.mob_menu = info["mob_menu"]
         self.menus = {}
         self.tower_text = info["tower_menu"]
@@ -163,6 +191,7 @@ class ScriptedPlayer:
                 entity = kind_of_mob(text)
                 self.looks.setdefault(("invisible " if "Invisible" in text else "") + entity, text)
         self.threats = {}          # how much health of each kind of mob has come at us lately
+        self.crowd = {}            # and the most of them we have seen at once
         self.enemy_towers = {}
         self.counters = Counter()  # what it did to counter the enemy, for the statistics
         self.big = set()        # towers the game has told us need a 5x5 plot
@@ -190,6 +219,7 @@ class ScriptedPlayer:
         for m in view["mobs_attacking_me"]:
             if m["mob"] in self.looks:
                 self.threats[m["mob"]] = max(self.threats.get(m["mob"], 0), m["total_health"])
+                self.crowd[m["mob"]] = max(self.crowd.get(m["mob"], 0) * 0.95, m["count"])
 
         earned = max(0, self.gold - self.last_gold)
         # A few cheap mobs from the start earn the XP for income upgrades, even for defensive plans.
@@ -203,6 +233,7 @@ class ScriptedPlayer:
         if view["weapon"] != self.strategy.weapon:
             actions.append({"do": "weapon", "name": self.strategy.weapon})
         self.spend_xp(view, actions)
+        self.aim(view, actions)
         self.build(view, actions)
         self.cast(view, danger, actions)
         if not view["build_phase"]:
@@ -291,14 +322,19 @@ class ScriptedPlayer:
                 continue
 
             def value(t):
-                """Damage per second per gold; towers that hit every mob in range count triple."""
-                area = 3 if re.search(r"all mobs|AoE|explosive", self.tower_text[t]) else 1
+                """Damage per second per gold; for towers that hit every mob in range, times how many that will be.
+
+                The whole crowd is rarely in range at once, so half of it counts, up to 8.
+                """
+                crowd = max(1, self.crowd.get(look, 1) / 2)
+                most = 8 if re.search(r"all mobs|AoE|explosive", self.tower_text[t]) else number(r"T2: (\d+) spikes", self.tower_text[t], 1)
+                area = min(most, crowd)
                 return area * self.damage[t] / number(r"Attack Speed: ([\d.]+)", self.tower_text[t], 5) / self.price[t]
             tower = max(fits, key=value)
             plot = self.best_plot(tower, free)
             if not plot and view["seconds"] - self.last_move >= 15:
                 # No room: replace the cheapest tower that does nothing against this mob.
-                useless = [p for p, t in towers.items() if t["tower"] not in self.big and self.plots[p]["size"] < 5 and not t.get("withered")
+                useless = [p for p, t in towers.items() if t["tower"] not in self.big and t["tower"] != self.plan.get("holder") and self.plots[p]["size"] < 5 and not t.get("withered")
                            and not (self.damage.get(t["tower"]) and works_on(t["tower"], t["path"], self.tower_text[t["tower"]], text))]
                 if useless:
                     plot = min(useless, key=lambda p: (towers[p]["level"], self.price[towers[p]["tower"]]))
@@ -316,6 +352,31 @@ class ScriptedPlayer:
             self.counters[f"built {tower} against {look}"] += 1
             return
 
+    def hold(self, towers, free, actions):
+        """One tower that stops or moves mobs for every five that do damage: time only helps if something shoots."""
+        tower = self.plan.get("holder")  # players from before this existed have none
+        have = sum(t["tower"] == tower for t in towers.values())
+        if not tower or len(self.firepower(towers)) < 5 * (have + 1) or self.price[tower] > self.gold - self.attack_gold:
+            return
+        if any(works_on(tower, None, "", self.looks[k]) == 0 for k in self.threats):  # it can't touch what is coming
+            return
+        plot = self.best_plot(tower, free)
+        if plot:
+            actions.append({"do": "place", "plot": plot, "tower": tower})
+            self.gold -= self.price[tower]
+            free.remove(plot)
+            towers[plot] = {"tower": tower, "path": None, "level": 1}
+            self.counters[f"built {tower} to win time"] += 1
+
+    def aim(self, view, actions):
+        """Sets the targeting mode of new towers, two every turn. Towers without that button report no mode."""
+        wanted = self.plan.get("aim", {})  # players from before this existed have none
+        wrong = [(plot, t["tower"]) for plot, t in view["my_towers"].items()
+                 if t.get("mode") and not t.get("withered") and t["mode"] != wanted.get(t["tower"], "first")]
+        for plot, tower in wrong[:2]:
+            actions.append({"do": "target", "plot": plot, "mode": wanted.get(tower, "first")})
+            self.counters[f"{tower} aims at {wanted.get(tower, 'first')}"] += 1
+
     # --- Spells ---
 
     def cast(self, view, danger, actions):
@@ -330,9 +391,10 @@ class ScriptedPlayer:
     # --- Towers ---
 
     def build(self, view, actions):
-        towers = dict(view["my_towers"])
+        towers = self.mine = dict(view["my_towers"])
         free = [p for p in self.plots if p not in towers]
         self.answer(view, towers, free, actions)
+        self.hold(towers, free, actions)
         if self.strategy.selling == "relocate":
             self.relocate(view, towers, free, actions)
         for _ in range(12):
@@ -391,7 +453,7 @@ class ScriptedPlayer:
                     target = None
         else:
             # Quiet: swap the cheapest leftover tower for one we want, on the same well-placed plot.
-            leftover = [p for p in mine if mine[p]["tower"] not in wanted]
+            leftover = [p for p in mine if mine[p]["tower"] not in wanted and mine[p]["tower"] != self.plan.get("holder")]
             if leftover:
                 sell = min(leftover, key=lambda p: self.price[mine[p]["tower"]])
                 fits = [t for t in wanted if (t in self.big) == (self.plots[sell]["size"] >= 5)
@@ -425,7 +487,7 @@ class ScriptedPlayer:
         options = []
         for plot, t in towers.items():
             if t.get("withered"):
-                options.append((self.price[t["tower"]], plot, None))
+                options.append((number(r"Cost: (\d+)", t["repair"]), plot, None))
                 continue
             menu = self.menus.get(f"{t['tower']}/{t['path'] or ''}/{t['level']}")
             if not menu:
@@ -436,12 +498,27 @@ class ScriptedPlayer:
                 options.append((cost, plot, path))
         return options
 
+    def boosted_from(self, plot):
+        """Worth of our towers that a Redstone Tower on this plot would be the first to speed up."""
+        def reach(a, b):
+            return math.hypot(self.plots[a]["x"] - self.plots[b]["x"], self.plots[a]["z"] - self.plots[b]["z"]) <= self.range["redstone"]
+        others = [p for p, t in self.mine.items() if t["tower"] == "redstone"]
+        return sum(self.price[t["tower"]] * t["level"] for p, t in self.mine.items()
+                   if t["tower"] not in ("redstone", "gold") and reach(p, plot) and not any(reach(p, o) for o in others))
+
     def best_plot(self, tower, free):
         """The free plot with the most lane in range, preferring earlier in the lane when tied.
 
         Once mobs are at the castle they stay there attacking it, so then the plot must reach the lane's end.
         """
         big = tower in self.big
+        if tower == "redstone":  # it only speeds up its neighbours, and only once
+            fits = [p for p in free if (self.plots[p]["size"] >= 5) == big]
+            best = max(fits, key=self.boosted_from, default=None)
+            return best if best and self.boosted_from(best) >= 4 * self.price["archer"] else None
+        if tower == "gold":  # barrels only need a bit of road; the good places are for towers that shoot
+            fits = [p for p in free if (self.plots[p]["size"] >= 5) == big and self.plots[p]["path_blocks_within"]["8"] >= 4]
+            return min(fits, key=lambda p: self.plots[p]["path_blocks_within"]["16"], default=None)
         radius = "8" if self.range[tower] < 10 else "12" if self.range[tower] < 14 else "16"
         fits = [p for p in free if (self.plots[p]["size"] >= 5) == big]
         if self.danger > 0.9:

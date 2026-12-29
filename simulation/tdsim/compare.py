@@ -1,8 +1,9 @@
 """Tests single changes to the game: the same matchups are played on the original numbers and on each change.
 
-    python run.py compare --from <balance folder>
+    python run.py compare --from <folder of a balance or learn run>
 
-Half the matchups come from pairs that got stuck in that run, half from its best players at the end.
+After a balance run, half the matchups come from pairs that got stuck and half from its best players at the end.
+After a learn run, they are pairs from the better half of its last two generations.
 """
 import json
 import random
@@ -16,26 +17,40 @@ from .pool import Pool
 from .report import TARGET_MINUTES
 from .strategies import Strategy, ai_strategy
 
-# Every mob that gives much less health for its price than spiders and zombies do.
-WEAK_FOR_PRICE = ["creeper", "blaze", "hoglin", "enderman", "breeze", "evoker", "ravager", "slime", "giant", "warden"]
+# What the game uses now. The changes below come on top of this.
+NOW = json.loads(game.CURRENT.read_text(encoding="utf-8")) if game.CURRENT.exists() else {}
 CHANGES = {
-    "Weaker Gatling": {"tower_power": {"turret:gatling": 0.75}},
-    "Tougher big mobs": {"mob_power": dict.fromkeys(WEAK_FOR_PRICE, 1.5)},
-    "Stronger weapons": {"sword_damage": 2.0, "bow_damage": 1.3},
-    "Growing Armageddon": {"armageddon_growth": 25},
+    "Dearer spiders": {"mob_price": {"spider": 1.5}},
+    "Weaker spiders and breezes": {"mob_power": {"spider": 0.7, "breeze": 0.8}},
+    "Stronger castles": {"castle_health": 2000},
+    "Dearer unlocks": {"unlock_cost": 1.75},
 }
-CHANGES["All four"] = {k: v for change in CHANGES.values() for k, v in change.items()}
+CHANGES["All together"] = {k: v for change in CHANGES.values() for k, v in change.items()}
+CHANGES = {"Current numbers": NOW, **{name: {**NOW, **change} for name, change in CHANGES.items()}}
 
-if game.CURRENT.exists():
-    CHANGES["New balance"] = json.loads(game.CURRENT.read_text(encoding="utf-8"))
+
+def better_half(folder):
+    """Records of a learn run's last two generations, and the players that scored above the middle in them."""
+    records = [json.loads(f.read_text(encoding="utf-8")) for g in sorted(folder.glob("gen[0-9][0-9]"))[-2:] for f in sorted(g.glob("match_*.json"))]
+    points, players = {}, {}
+    for r in records:
+        for s, won in zip(r["strategies"], (score(r), 1 - score(r))):
+            if s["name"]:
+                points.setdefault(s["name"], []).append(won)
+                players[s["name"]] = Strategy(**s)
+    ranked = sorted(players, key=lambda n: -statistics.mean(points[n]))
+    return [players[n] for n in ranked[:len(ranked) // 2]], [r["map"] for r in records]
 
 
 def matchups(folder, count, rng, ai="", ai_count=0):
     """(group, map, player, player). The seeds are fixed, so every set of numbers meets identical players."""
+    if not (folder / "matches").exists():
+        players, maps = better_half(folder)
+        return [("Best players", rng.choice(maps), *rng.sample(players, 2)) for _ in range(count)]
     records = [json.loads(f.read_text(encoding="utf-8")) for f in sorted((folder / "matches").glob("match_*.json"))]
     stuck = [r for r in records if r["result"]["timeout"]]
     last = max(r["round"] for r in records)
-    best = [r for r in records if r["round"] >= last - 1 and not any("(dealt)" in name or "beginner" in name for name in r["labels"])]
+    best = [r for r in records if r["round"] >= last - 1 and not any("(dealt)" in name or "beginner" in name.lower() for name in r["labels"])]
     jobs = []
     for group, source in (("Stuck before", stuck), ("Best players", best)):
         for r in rng.sample(source, min(count // 2, len(source))):

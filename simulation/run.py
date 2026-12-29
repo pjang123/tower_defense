@@ -7,6 +7,7 @@
     python run.py apply <balance folder>     put a balance run's new numbers into the game
     python run.py restore                    put the original numbers back
     python run.py learn --generations 8      let the bots improve by playing; see tdsim/learn.py
+    python run.py towers                     measure what every tower does at every level; see tdsim/lab.py
     python run.py report <folder>            rebuild a report
     python run.py ai --practice              an AI player against a bot; see tdsim/ai_player.py
     python run.py watch                      watch a match in Minecraft (join 127.0.0.1:25566)
@@ -21,7 +22,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from tdsim import ai_player, balance, compare, learn, page, report, servers, values
+from tdsim import ai_player, balance, compare, lab, learn, page, report, servers, values
 from tdsim.pool import Pool
 from tdsim.strategies import PARTS, ScriptedPlayer, Strategy, random_strategy
 
@@ -159,6 +160,7 @@ def main():
     c.add_argument("--max-match-minutes", type=float, default=38)
     c.add_argument("--seed", type=int, default=1)
     c.add_argument("--from", dest="source", type=Path, help="continue from the players.json of an earlier learn run")
+    c.add_argument("--include", nargs="*", default=[], metavar="TOWER", help="with --from: add players built around these towers")
     c = commands.add_parser("balance")
     c.add_argument("--rounds", type=int, default=10, help="rounds of 50 matches")
     c.add_argument("--players", type=int, default=24)
@@ -170,7 +172,7 @@ def main():
     c.add_argument("--max-match-minutes", type=float, default=38)
     c.add_argument("--seed", type=int, default=1)
     c = commands.add_parser("compare")
-    c.add_argument("--from", dest="source", required=True, type=Path, help="a balance run's folder; its players are used")
+    c.add_argument("--from", dest="source", required=True, type=Path, help="the folder of a balance or learn run; its players are used")
     c.add_argument("--matches", type=int, default=48, help="matches for each set of numbers")
     c.add_argument("--ai", default="", metavar="MODEL", help="add matches with a local model, such as gemma4:12b")
     c.add_argument("--ai-matches", type=int, default=8, help="how many of those, for each set of numbers")
@@ -178,6 +180,10 @@ def main():
     c.add_argument("--workers", type=int, default=0)
     c.add_argument("--max-match-minutes", type=float, default=38)
     c.add_argument("--seed", type=int, default=1)
+    c = commands.add_parser("towers")
+    c.add_argument("--only", nargs="*", help="names of the towers to measure; all if left out")
+    c.add_argument("--workers", type=int, default=2)
+    c.add_argument("--max-match-minutes", type=float, default=6)
     c = commands.add_parser("watch")
     c.add_argument("--speed", type=float, default=1, help="1 is normal speed; up to about 5 stays watchable")
     c.add_argument("--match", type=Path, help="play the matchup in this match_*.json file, over and over")
@@ -221,6 +227,8 @@ def main():
         return learn.learn(args, folder, MAPS)
     if args.command == "balance":
         return balance.balance(args, servers.WORK_DIR / "results" / time.strftime("%Y%m%d-%H%M%S-balance"), MAPS)
+    if args.command == "towers":
+        return lab.measure(args, servers.WORK_DIR / "results" / time.strftime("%Y%m%d-%H%M%S-towers"))
     if args.command == "compare":
         return compare.compare(args, servers.WORK_DIR / "results" / time.strftime("%Y%m%d-%H%M%S-compare"))
     if args.command == "report":
