@@ -1,0 +1,12 @@
+{
+ "sword_damage": 2.0,
+ "bow_damage": 1.3,
+ "skull_doubling": 4,
+ "tower_price": {
+  "happy_ghast": 1.05
+ },
+ "tower_power": {
+  "turret:gatling": 0.9,
+  "happy_ghast": 0.95
+ }
+}

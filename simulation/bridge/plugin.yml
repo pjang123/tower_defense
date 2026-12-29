@@ -1,0 +1,5 @@
+name: SimBridge
+version: "1"
+main: SimBridge
+api-version: "26.4.1"
+depend: [Tower_Defense]
