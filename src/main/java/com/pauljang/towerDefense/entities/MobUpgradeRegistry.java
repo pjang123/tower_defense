@@ -74,6 +74,11 @@ public class MobUpgradeRegistry {
                     }
                 }
 
+                // The Poison Tower's menu promises this for every spider.
+                if ((entityType == EntityType.SPIDER || entityType == EntityType.CAVE_SPIDER) && !immunities.contains("POISON")) {
+                    immunities.add("POISON");
+                }
+
                 String mountRaw = parts[9].trim();
                 EntityType mountType = null;
                 if (!mountRaw.isEmpty() && !mountRaw.equalsIgnoreCase("None")) {

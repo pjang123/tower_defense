@@ -1943,7 +1943,7 @@ public class GameManager {
             p.sendMessage(ChatColor.RED + "The " + armageddonMinutes() + "-minute mark has passed and ARMAGEDDON is here:");
             p.sendMessage(ChatColor.GRAY + " • Castles above 25% health have been reduced to " + ChatColor.RED + "25%" + ChatColor.GRAY + ".");
             p.sendMessage(ChatColor.GRAY + " • A " + ChatColor.DARK_RED + "Wither boss" + ChatColor.GRAY
-                    + " now marches down each lane, firing skulls that " + ChatColor.RED + "permanently disable towers" + ChatColor.GRAY + ".");
+                    + " now marches down each lane, firing skulls that " + ChatColor.RED + "disable towers" + ChatColor.GRAY + " until you pay to repair them.");
             p.sendMessage(ChatColor.GRAY + " • Mobs you send now have " + ChatColor.RED + "+25% health and speed" + ChatColor.GRAY + ".");
             if (plugin.getConfig().getDouble("game.armageddon-mob-growth", 0) > 0) {
                 p.sendMessage(ChatColor.GRAY + " • They keep getting " + ChatColor.RED + "tougher every minute" + ChatColor.GRAY + ".");

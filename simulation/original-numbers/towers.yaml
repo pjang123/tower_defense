@@ -87,18 +87,21 @@ chorus:
       damage: 0.0
       cooldown: 880
       teleport_back: 8.0
+      teleport_count: 1   # mobs moved at once
     2:
       cost: 250
       range: 10.0
       damage: 0.0
       cooldown: 800
       teleport_back: 12.0
+      teleport_count: 3   # mobs moved at once
     3:
       cost: 400
       range: 12.0
       damage: 0.0
       cooldown: 720
       teleport_back: 16.0
+      teleport_count: 5   # mobs moved at once
 
 redstone:
   name: "Redstone Tower"
@@ -156,18 +159,21 @@ ice:
       damage: 0.0
       cooldown: 1000
       freeze_duration: 40
+      freeze_radius: 4.0   # also freezes this far around the first mob
     2:
       cost: 500
       range: 10.0
       damage: 0.0
       cooldown: 700
       freeze_duration: 60
+      freeze_radius: 8.0   # also freezes this far around the first mob
     3:
       cost: 1000
       range: 12.0
       damage: 0.0
       cooldown: 400
       freeze_duration: 80
+      freeze_radius: 12.0   # also freezes this far around the first mob
 
 golem:
   name: "Golem Tower"
@@ -223,11 +229,15 @@ dripstone:
       range: 12.0
       damage: 9.0
       cooldown: 90
+      spike_rows: 3      # extra spikes behind the target, each for half damage
+      spike_columns: 1
     3:
       cost: 1000
       range: 16.0
       damage: 14.0
       cooldown: 80
+      spike_rows: 5
+      spike_columns: 3
 
 turret:
   name: "Turret"

@@ -1065,7 +1065,7 @@ public class MobListener implements Listener {
                     }
                 }
                 case 31 -> { // Cycle Targeting Mode
-                    if (tower.getType() == com.pauljang.towerDefense.towers.TowerType.REDSTONE) {
+                    if (!com.pauljang.towerDefense.towers.TowerManager.usesTargeting(tower)) {
                         return;
                     }
                     com.pauljang.towerDefense.towers.TargetingMode current = tower.getTargetingMode();
@@ -1793,6 +1793,14 @@ public class MobListener implements Listener {
 
     @EventHandler
     public void onProjectileHit(org.bukkit.event.entity.ProjectileHitEvent event) {
+        // Scatter arrows (the only ones without a shooter) fly through invisible mobs: only Fire Towers can touch those.
+        if (event.getEntity() instanceof org.bukkit.entity.Arrow towerArrow && towerArrow.getShooter() == null
+                && event.getHitEntity() instanceof org.bukkit.entity.Mob mob
+                && com.pauljang.towerDefense.towers.TowerManager.isUnseen(mob)) {
+            event.setCancelled(true);
+            return;
+        }
+
         // Spent player/tower arrows that land on the ground should disappear quickly instead of
         // littering the track. Remove shortly after a block hit (entity hits already despawn arrows).
         if (event.getEntity() instanceof org.bukkit.entity.Arrow landedArrow && event.getHitBlock() != null) {

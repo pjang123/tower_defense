@@ -1784,15 +1784,18 @@ public class MobManager {
         };
     }
 
-    /** XP cost to unlock each tier. Tier 1 is always free. High tiers are intentionally expensive. */
+    /** XP cost to unlock each tier, rounded to 10. Tier 1 is always free. High tiers are intentionally expensive. */
     public static int getTierUnlockCost(int tier) {
-        return switch (tier) {
+        int base = switch (tier) {
             case 2 -> 400;
             case 3 -> 1200;
             case 4 -> 3000;
             case 5 -> 6500;
             default -> 0;
         };
+        double multiplier = org.bukkit.plugin.java.JavaPlugin.getPlugin(TowerDefense.class).getConfig()
+                .getDouble("economy.mob-unlock-cost-multiplier", 1.0);
+        return (int) (Math.round(base * multiplier / 10.0) * 10);
     }
 
     public void openMobTierGUI(Player player, String chain) {

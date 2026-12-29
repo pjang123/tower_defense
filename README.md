@@ -70,7 +70,7 @@ Each arena has **plots** beside the path, marked out on the map.
 - **Right-click a plot with a tower** to manage it:
   - **Upgrade** it to the next level.
   - **Choose a path:** some towers branch into two or three specialisations. Picking one locks it in.
-  - **Targeting mode:** cycle between **First**, **Last**, **Strong**, **Weak** and **Close** to choose which mob it shoots.
+  - **Targeting mode:** cycle between **First**, **Last**, **Strong**, **Weak** and **Close** to choose which mob it shoots. Towers that hit everything in range don't have this button.
   - **Destroy** it for a refund of half the gold you spent on it.
 
 You can only build on your own plots.
@@ -85,11 +85,11 @@ Costs are the price to build. Every tower can be upgraded after that.
 |---|---|---|---|
 | **Archer** | 100 | 3 | Long range, steady single-target arrows at the first mob in range. |
 | **Prismarine** | 125 | 3 | Slows every mob in its radius. |
-| **Chorus** | 150 | 3 | Teleports the leading mob backwards along the path. |
+| **Chorus** | 150 | 3 | Teleports the leading mob backwards along the path. Level 2 moves 3 mobs at once, level 3 moves 5. |
 | **Poison** | 150 | 3 | Poisons every mob in its radius (damage over time). |
 | **Fire** | 175 | 3 | Sets every mob in its radius on fire (damage over time). |
 | **Redstone** | 200 | 3 | Doesn't attack. Nearby towers fire 30% faster. |
-| **Ice** | 250 | 3 | Freezes mobs solid, stopping them completely for a moment. |
+| **Ice** | 250 | 3 | Freezes mobs solid, stopping them completely for a moment. The cold spreads around the first mob: 4, 8 and 12 blocks at levels 1 to 3. |
 
 ### Advanced towers
 
@@ -97,7 +97,7 @@ Costs are the price to build. Every tower can be upgraded after that.
 |---|---|---|---|
 | **Golem** | 500 | 2 levels | A large tower that sends a Copper (later Iron) Golem patrolling up and down the path, fighting mobs. |
 | **Happy Ghast** | 500 | 3 levels | A large tower with a Happy Ghast you can ride. Right-click to mount and steer, left-click to shoot fireballs. Left alone, it fights on autopilot. |
-| **Dripstone** | 500 | 3 levels | Drops pointed dripstone on mobs. Higher levels leave hazards on the path that work like landmines. |
+| **Dripstone** | 500 | 3 levels | Drops pointed dripstone on mobs: 1 at a time, 4 from level 2, 16 from level 3. Higher levels leave hazards on the path that work like landmines. |
 | **Turret** | 500 | Choose a path, up to level 4 | **Gatling:** extreme fire rate on one target. **Scatter:** a spread of arrows that covers an area. |
 | **Bombardier** | 500 | Choose a path, up to level 4 | Fires TNT. **Bigger Bombs:** larger, harder-hitting explosions. **Landmines:** places explosive charges on the path. |
 | **Beehive** | 500 | Choose a path, up to level 6 | Summons bees. **Queen Bee:** one huge, hard-hitting bee. **Swarm:** a cloud of small, fast bees. |
@@ -184,7 +184,7 @@ Multiplayer matches can't stall forever. Twenty-five minutes in (with a countdow
 - Night falls.
 - Castles above 25% health drop to 25%. Weaker castles keep the health they have.
 - Mobs you send get +25% health and speed.
-- A Wither boss appears on each team's path. It can't be killed, and it fires skulls that permanently disable towers, faster and faster as Armageddon goes on.
+- A Wither boss appears on each team's path. It can't be killed, and it fires skulls that disable towers until you pay to repair them, faster and faster as Armageddon goes on.
 
 From there, it's a race to see whose castle falls first. Single player has no Armageddon.
 

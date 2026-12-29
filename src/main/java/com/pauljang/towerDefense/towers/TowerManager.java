@@ -449,7 +449,9 @@ public class TowerManager {
                       ChatColor.GRAY + " | " + ChatColor.AQUA + "⚡ " + speedStr +
                       ChatColor.GRAY + " | " + ChatColor.GREEN + "✦ " + String.format("%.1f", tower.getRange()) + "m");
         }
-        lines.add(ChatColor.GRAY + "Priority: " + ChatColor.GOLD + tower.getTargetingMode().getDisplayName());
+        if (usesTargeting(tower)) {
+            lines.add(ChatColor.GRAY + "Priority: " + ChatColor.GOLD + tower.getTargetingMode().getDisplayName());
+        }
 
         java.util.List<ArmorStand> stands = tower.getHolograms();
         double spacing = 0.28;
@@ -761,7 +763,9 @@ public class TowerManager {
                         Mob target = findTarget(tower);
                         // For AoE towers, they attack if there is any target in range
                         if (tower.getType() == TowerType.FIRE || tower.getType() == TowerType.PRISMARINE || tower.getType() == TowerType.POISON || tower.getType() == TowerType.ICE || tower.getType() == TowerType.THUNDER) {
-                            java.util.List<Mob> inRadius = getMobsInRadius(tower.getCenterLocation(), tower.getRange(), towerArena);
+                            java.util.List<Mob> inRadius = tower.getType() == TowerType.FIRE
+                                    ? getAllMobsInRadius(tower.getCenterLocation(), tower.getRange(), towerArena)
+                                    : getMobsInRadius(tower.getCenterLocation(), tower.getRange(), towerArena);
                             if (!inRadius.isEmpty()) {
                                 shootTarget(tower, inRadius.get(0));
                                 tower.setLastAttackTick(tick);
@@ -1117,8 +1121,7 @@ public class TowerManager {
             if (!towerArena.equals(mobArena)) continue;
 
             // Invisible mobs (e.g. higher-tier Spiders) are untargetable by every tower except Fire.
-            if (tower.getType() != TowerType.FIRE
-                    && mob.hasPotionEffect(org.bukkit.potion.PotionEffectType.INVISIBILITY)) {
+            if (tower.getType() != TowerType.FIRE && isUnseen(mob)) {
                 continue;
             }
 
@@ -1215,6 +1218,409 @@ public class TowerManager {
         return v.getX() * v.getX() + v.getZ() * v.getZ() < 1.0e-4;
     }
 
+    /** How far around the first mob an Ice Tower of this level freezes, in blocks. */
+    private double freezeRadius(int level) {
+        return plugin.getTowerConfigManager().getStat(TowerType.ICE, level, "freeze_radius", 0.0);
+    }
+
+    /** True for towers that pick one mob to shoot. The others hit everything in range or do not shoot. */
+    public static boolean usesTargeting(Tower tower) {
+        return switch (tower.getType()) {
+            case ARCHER, CHORUS, GOLEM, HAPPY_GHAST, DRIPSTONE, TURRET -> true;
+            case BOMBARDIER -> !"landmines".equals(tower.getPathId());
+            default -> false;
+        };
+    }
+
+    /** How many mobs a Chorus Tower of this level teleports at once. */
+    private int chorusCount(int level) {
+        return plugin.getTowerConfigManager().getStat(TowerType.CHORUS, level, "teleport_count", 1);
+    }
+
+    /** How many dripstones a Dripstone Tower of this level drops at once: one on the target, the rest behind it. */
+    private int spikeCount(int level) {
+        return 1 + plugin.getTowerConfigManager().getStat(TowerType.DRIPSTONE, level, "spike_rows", 0)
+                * plugin.getTowerConfigManager().getStat(TowerType.DRIPSTONE, level, "spike_columns", 1);
+    }
+
+    /**
+     * The tower's target and, from Tier 2, the mobs that have come furthest of those near it. Near the target,
+     * not the tower: it fires as soon as the first mob is in range, when the ones behind it are not yet.
+     */
+    private java.util.List<Mob> chorusTargets(Tower tower, Mob target, String arena) {
+        java.util.List<Mob> chosen = new java.util.ArrayList<>(java.util.List.of(target));
+        java.util.Set<Mob> near = new java.util.HashSet<>(getMobsInRadius(target.getLocation(), tower.getRange(), arena));
+        near.remove(target);
+        plugin.getMobManager().getActiveMobs().stream()
+                .filter(m -> near.contains(m.getEntity()) && !isMobImmuneToTower(m.getEntity(), "CHORUS"))
+                .sorted(java.util.Comparator.comparingDouble(this::getMobProgress).reversed())
+                .limit(chorusCount(tower.getLevel()) - 1)
+                .forEach(m -> chosen.add(m.getEntity()));
+        return chosen;
+    }
+
+    /** Moves a mob back along the path it came from. */
+    private void teleportBack(Tower tower, Mob target) {
+        // Chorus-immune mobs (e.g. Enderman) skip the rollback teleportation entirely.
+        if (isMobImmuneToTower(target, "CHORUS")) {
+            return;
+        }
+        plugin.getMobManager().tryVexSplit(target); // Vex splits when teleported by Chorus
+        target.damage(tower.getDamage());
+
+        com.pauljang.towerDefense.entities.TDMob tdMob = null;
+        for (com.pauljang.towerDefense.entities.TDMob active : plugin.getMobManager().getActiveMobs()) {
+            if (active.getEntity().equals(target)) {
+                tdMob = active;
+                break;
+            }
+        }
+        if (tdMob != null) {
+            // Get the teleport-back distance from config (in blocks, not waypoints)
+            double blocksBack = plugin.getTowerConfigManager().getStat(TowerType.CHORUS, tower.getLevel(), "teleport_back", 10.0);
+
+            Location currentLoc = target.getLocation();
+            java.util.List<String> history = tdMob.getPathHistory();
+            java.util.Map<String, com.pauljang.towerDefense.data.TDWaypoint> graph = tdMob.getWaypointGraph();
+
+
+            if (history.isEmpty()) {
+                return;
+            }
+
+            // Walk backwards along the path by blocksBack distance.
+            // pathHistory includes currentWaypointId at the end (the waypoint the mob is targeting),
+            // so the second-to-last entry is the waypoint the mob actually last passed through.
+
+            if (history.size() < 2) {
+                return;
+            }
+
+            // Start from the last waypoint the mob actually passed (not the current target)
+            String lastPassedWpId = history.get(history.size() - 2);
+            com.pauljang.towerDefense.data.TDWaypoint lastPassedWp = graph.get(lastPassedWpId);
+            if (lastPassedWp == null) {
+                return;
+            }
+
+            Location lastPassedLoc = lastPassedWp.getLocation();
+
+            // Distance from current location back to the last passed waypoint
+            double distToLastPassed = currentLoc.distance(lastPassedLoc);
+            double remainingDist = blocksBack;
+
+            Location teleportLoc = null;
+            String newTargetWpId = null; // The waypoint the mob should target after teleport
+
+            // Case 1: blocksBack is less than distance to last passed waypoint
+            // Mob stays on current segment (between lastPassed and current target)
+            if (remainingDist <= distToLastPassed) {
+                // Interpolate horizontally only. currentLoc may be well above the path (flying
+                // mobs like the Breeze hover at a height offset), so we must NOT carry its Y into
+                // teleportLoc — the later height-offset adjustment re-adds that elevation, which
+                // otherwise compounds and launches flying mobs steadily upward on every cast.
+                org.bukkit.util.Vector direction = lastPassedLoc.toVector().subtract(currentLoc.toVector());
+                direction.setY(0);
+                if (direction.lengthSquared() > 1.0e-6) direction.normalize();
+                teleportLoc = currentLoc.clone().add(direction.multiply(remainingDist));
+                teleportLoc.setY(lastPassedLoc.getY()); // re-base onto the path's block level
+                // Mob is still on same segment, keep current target waypoint
+                newTargetWpId = history.get(history.size() - 1);
+            } else {
+                // Case 2: Need to go back past the last waypoint
+                remainingDist -= distToLastPassed;
+                Location walkbackLoc = lastPassedLoc.clone();
+
+                // Walk backwards through earlier waypoints
+                for (int i = history.size() - 2; i > 0; i--) {
+                    String currentWpId = history.get(i);
+                    String prevWpId = history.get(i - 1);
+
+                    com.pauljang.towerDefense.data.TDWaypoint prevWp = graph.get(prevWpId);
+                    if (prevWp == null) continue;
+
+                    Location prevLoc = prevWp.getLocation();
+                    double segmentDist = walkbackLoc.distance(prevLoc);
+
+                    if (remainingDist <= segmentDist) {
+                        // Found the segment - interpolate
+                        org.bukkit.util.Vector direction = prevLoc.toVector().subtract(walkbackLoc.toVector()).normalize();
+                        teleportLoc = walkbackLoc.clone().add(direction.multiply(remainingDist));
+                        // Mob is now between prevWp and currentWp, so it should target currentWp
+                        newTargetWpId = currentWpId;
+                        break;
+                    } else {
+                        // Keep going backwards
+                        remainingDist -= segmentDist;
+                        walkbackLoc = prevLoc.clone();
+                    }
+                }
+
+                // Fallback: if we ran out of path, go to waypoint 0 and target waypoint 1
+                if (teleportLoc == null) {
+                    String firstWpId = history.get(0);
+                    com.pauljang.towerDefense.data.TDWaypoint firstWp = graph.get(firstWpId);
+                    if (firstWp != null) {
+                        teleportLoc = firstWp.getLocation().clone();
+                        // If there's a waypoint after 0, target it; otherwise target 0
+                        newTargetWpId = history.size() > 1 ? history.get(1) : firstWpId;
+                    }
+                }
+            }
+
+            if (teleportLoc == null || newTargetWpId == null) {
+                return;
+            }
+
+            // Store the new target waypoint to update after respawn
+            final String finalNewTargetWpId = newTargetWpId;
+
+            // Adjust Y coordinate - waypoints are at block level, mobs need to be higher
+            // Check if this is a flying mob first
+            String presetKey = target.getPersistentDataContainer().get(
+                TDKeys.PRESET,
+                org.bukkit.persistence.PersistentDataType.STRING
+            );
+            if (presetKey == null) presetKey = target.getType().name().toLowerCase();
+            double heightOffset = plugin.getConfig().getDouble("mobs." + presetKey + ".height-offset", 0.0);
+
+            if (heightOffset > 0.0) {
+                // Flying mob - use heightOffset only (already includes base height)
+                teleportLoc.add(0, heightOffset, 0);
+            } else {
+                // Ground mob - add 1 block to stand on top of waypoint block
+                teleportLoc.add(0, 1, 0);
+            }
+
+            // CRITICAL: Do NOT change currentWaypointId or pathHistory!
+            // The mob should keep targeting the same waypoint it was heading toward.
+            // This way, after teleporting backwards, it must walk forward again to reach it.
+
+            // Visual and audio effects at current location
+            target.getWorld().spawnParticle(org.bukkit.Particle.PORTAL, currentLoc, 15, 0.5, 0.5, 0.5, 0.1);
+            target.getWorld().playSound(currentLoc, Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 1.0f);
+
+
+            // Store the final teleport location
+            final Location finalTeleportLoc = teleportLoc;
+            final Mob finalTarget = target;
+            final com.pauljang.towerDefense.entities.TDMob finalTDMob = tdMob;
+
+            // Pause movement for 10 ticks (0.5 seconds) to let the teleport stick
+            tdMob.setTeleportedUntil(GameClock.now() + 10);
+
+            // Defer teleport to next tick to avoid conflicts with movement system
+            org.bukkit.Bukkit.getScheduler().runTask(plugin, () -> {
+                // Stop pathfinder and zero velocity
+                finalTarget.getPathfinder().stopPathfinding();
+                finalTarget.setVelocity(new org.bukkit.util.Vector(0, 0, 0));
+
+                // Ensure chunk is loaded
+                if (!finalTeleportLoc.getChunk().isLoaded()) {
+                    finalTeleportLoc.getChunk().load();
+                }
+
+                // Check if entity is still valid
+                if (!finalTarget.isValid() || finalTarget.isDead()) {
+                    return;
+                }
+
+                // Check if destination is safe (not inside blocks)
+                org.bukkit.block.Block atFeet = finalTeleportLoc.getBlock();
+                org.bukkit.block.Block atHead = finalTeleportLoc.clone().add(0, 1, 0).getBlock();
+
+                // FORCE teleport by removing and re-spawning at new location
+                // This bypasses all teleport checks and events
+                org.bukkit.entity.EntityType entityType = finalTarget.getType();
+                double health = finalTarget.getHealth();
+                org.bukkit.attribute.AttributeInstance maxHealthAttr = finalTarget.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+                double maxHealth = maxHealthAttr != null ? maxHealthAttr.getValue() : 20.0;
+
+                // Get all PDC data
+                org.bukkit.persistence.PersistentDataContainer pdc = finalTarget.getPersistentDataContainer();
+
+                // Check if mob is riding a vehicle (e.g., skeleton on skeleton horse)
+                org.bukkit.entity.Entity vehicle = finalTarget.getVehicle();
+                org.bukkit.entity.EntityType vehicleType = null;
+                if (vehicle != null) {
+                    vehicleType = vehicle.getType();
+                }
+
+                // Check that TDMob is in activeMobs before removing
+                boolean wasInList = plugin.getMobManager().removeActiveMob(finalTDMob);
+                if (!wasInList) {
+                }
+
+                // Remove old entity and vehicle (but keep reference for copying data)
+                if (vehicle != null) {
+                    vehicle.remove();
+                }
+                finalTarget.remove();
+
+                // Spawn new vehicle first if there was one
+                org.bukkit.entity.Entity newVehicle = null;
+                if (vehicleType != null) {
+                    newVehicle = finalTeleportLoc.getWorld().spawnEntity(finalTeleportLoc, vehicleType);
+                    // Configure vehicle - use scoreboard team for collision
+                    if (newVehicle instanceof org.bukkit.entity.Mob vehicleMob) {
+                        org.bukkit.Bukkit.getMobGoals().removeAllGoals(vehicleMob);
+                        org.bukkit.scoreboard.Scoreboard scoreboard = org.bukkit.Bukkit.getScoreboardManager().getMainScoreboard();
+                        org.bukkit.scoreboard.Team tdMobTeam = scoreboard.getTeam("td_mobs");
+                        if (tdMobTeam == null) {
+                            tdMobTeam = scoreboard.registerNewTeam("td_mobs");
+                            tdMobTeam.setOption(org.bukkit.scoreboard.Team.Option.COLLISION_RULE, org.bukkit.scoreboard.Team.OptionStatus.NEVER);
+                        }
+                        tdMobTeam.addEntry(vehicleMob.getUniqueId().toString());
+                        vehicleMob.setRemoveWhenFarAway(false);
+                        vehicleMob.setPersistent(true);
+                    }
+                    // Mark the mount as a TD mob so it doesn't burn in sunlight (existing listener handles td_mob tag)
+                    if (newVehicle instanceof org.bukkit.entity.AbstractHorse horse) {
+                        horse.getPersistentDataContainer().set(
+                            TDKeys.MOB,
+                            org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
+                    }
+                }
+
+                // Spawn new entity at target location
+                org.bukkit.entity.Mob newEntity = (org.bukkit.entity.Mob) finalTeleportLoc.getWorld().spawnEntity(
+                    finalTeleportLoc, entityType);
+
+                // Mount the new entity on the new vehicle
+                if (newVehicle != null) {
+                    newVehicle.addPassenger(newEntity);
+                }
+
+                // Restore properties - use scoreboard team for collision instead of setCollidable
+                org.bukkit.scoreboard.Scoreboard scoreboard = org.bukkit.Bukkit.getScoreboardManager().getMainScoreboard();
+                org.bukkit.scoreboard.Team tdMobTeam = scoreboard.getTeam("td_mobs");
+                if (tdMobTeam == null) {
+                    tdMobTeam = scoreboard.registerNewTeam("td_mobs");
+                    tdMobTeam.setOption(org.bukkit.scoreboard.Team.Option.COLLISION_RULE, org.bukkit.scoreboard.Team.OptionStatus.NEVER);
+                }
+                tdMobTeam.addEntry(newEntity.getUniqueId().toString());
+                newEntity.setRemoveWhenFarAway(false);
+                newEntity.setPersistent(true);
+                org.bukkit.Bukkit.getMobGoals().removeAllGoals(newEntity);
+
+                // Copy ALL attributes from old entity to new entity
+                if (maxHealthAttr != null) {
+                    org.bukkit.attribute.AttributeInstance newMaxHealthAttr = newEntity.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+                    if (newMaxHealthAttr != null) {
+                        newMaxHealthAttr.setBaseValue(maxHealth);
+                        // Guard against NaN / out-of-range carried health (a source of the
+                        // "had NaN health set" console spam), clamping into the valid [0, max] band.
+                        double safeHealth = health;
+                        double newMax = newMaxHealthAttr.getValue();
+                        if (Double.isNaN(safeHealth) || safeHealth <= 0.0) safeHealth = newMax;
+                        newEntity.setHealth(Math.min(safeHealth, newMax));
+                    }
+                }
+
+                // Copy movement speed
+                org.bukkit.attribute.AttributeInstance oldSpeed = finalTarget.getAttribute(org.bukkit.attribute.Attribute.MOVEMENT_SPEED);
+                if (oldSpeed != null) {
+                    org.bukkit.attribute.AttributeInstance newSpeed = newEntity.getAttribute(org.bukkit.attribute.Attribute.MOVEMENT_SPEED);
+                    if (newSpeed != null) {
+                        newSpeed.setBaseValue(oldSpeed.getBaseValue());
+                    }
+                }
+
+                // Copy knockback resistance
+                org.bukkit.attribute.AttributeInstance oldKB = finalTarget.getAttribute(org.bukkit.attribute.Attribute.KNOCKBACK_RESISTANCE);
+                if (oldKB != null) {
+                    org.bukkit.attribute.AttributeInstance newKB = newEntity.getAttribute(org.bukkit.attribute.Attribute.KNOCKBACK_RESISTANCE);
+                    if (newKB != null) {
+                        newKB.setBaseValue(oldKB.getBaseValue());
+                    }
+                }
+
+                // Copy armor
+                org.bukkit.attribute.AttributeInstance oldArmor = finalTarget.getAttribute(org.bukkit.attribute.Attribute.ARMOR);
+                if (oldArmor != null) {
+                    org.bukkit.attribute.AttributeInstance newArmor = newEntity.getAttribute(org.bukkit.attribute.Attribute.ARMOR);
+                    if (newArmor != null) {
+                        newArmor.setBaseValue(oldArmor.getBaseValue());
+                    }
+                }
+
+                // Copy equipment
+                if (finalTarget.getEquipment() != null && newEntity.getEquipment() != null) {
+                    newEntity.getEquipment().setHelmet(finalTarget.getEquipment().getHelmet());
+                    newEntity.getEquipment().setItemInMainHand(finalTarget.getEquipment().getItemInMainHand());
+                }
+
+                // Copy baby/adult state for zombies
+                if (newEntity instanceof org.bukkit.entity.Zombie newZombie && finalTarget instanceof org.bukkit.entity.Zombie oldZombie) {
+                    newZombie.setBaby(oldZombie.isBaby());
+                }
+
+                // Copy gravity
+                newEntity.setGravity(finalTarget.hasGravity());
+
+                // Copy all PDC data to new entity
+                for (org.bukkit.NamespacedKey key : pdc.getKeys()) {
+                    // Copy each data type
+                    if (pdc.has(key, org.bukkit.persistence.PersistentDataType.STRING)) {
+                        newEntity.getPersistentDataContainer().set(key, org.bukkit.persistence.PersistentDataType.STRING,
+                            pdc.get(key, org.bukkit.persistence.PersistentDataType.STRING));
+                    } else if (pdc.has(key, org.bukkit.persistence.PersistentDataType.INTEGER)) {
+                        newEntity.getPersistentDataContainer().set(key, org.bukkit.persistence.PersistentDataType.INTEGER,
+                            pdc.get(key, org.bukkit.persistence.PersistentDataType.INTEGER));
+                    } else if (pdc.has(key, org.bukkit.persistence.PersistentDataType.BYTE)) {
+                        newEntity.getPersistentDataContainer().set(key, org.bukkit.persistence.PersistentDataType.BYTE,
+                            pdc.get(key, org.bukkit.persistence.PersistentDataType.BYTE));
+                    } else if (pdc.has(key, org.bukkit.persistence.PersistentDataType.LONG)) {
+                        newEntity.getPersistentDataContainer().set(key, org.bukkit.persistence.PersistentDataType.LONG,
+                            pdc.get(key, org.bukkit.persistence.PersistentDataType.LONG));
+                    } else if (pdc.has(key, org.bukkit.persistence.PersistentDataType.DOUBLE)) {
+                        newEntity.getPersistentDataContainer().set(key, org.bukkit.persistence.PersistentDataType.DOUBLE,
+                            pdc.get(key, org.bukkit.persistence.PersistentDataType.DOUBLE));
+                    }
+                }
+
+                // Update TDMob to point to new entity using reflection
+                java.lang.reflect.Field entityField;
+                try {
+                    entityField = finalTDMob.getClass().getDeclaredField("entity");
+                    entityField.setAccessible(true);
+                    entityField.set(finalTDMob, newEntity);
+                } catch (Exception e) {
+                    e.printStackTrace();
+                    // If reflection fails, the mob will be lost - clean up new entity
+                    newEntity.remove();
+                    return;
+                }
+
+                // Update the mob's waypoint state to match its new position on the path
+                // Trim history to only include waypoints before the new target
+                java.util.List<String> newHistory = new java.util.ArrayList<>();
+                for (String wpId : finalTDMob.getPathHistory()) {
+                    if (wpId.equals(finalNewTargetWpId)) {
+                        break;
+                    }
+                    newHistory.add(wpId);
+                }
+                finalTDMob.setPathHistory(newHistory);
+                finalTDMob.setCurrentWaypointId(finalNewTargetWpId);
+
+                // Re-add to active mobs - CRITICAL for mob to continue existing
+                plugin.getMobManager().addActiveMob(finalTDMob);
+
+                // Update health bar
+                plugin.getMobManager().updateHealthBar(newEntity);
+
+
+                // Effects at destination
+                newEntity.getWorld().spawnParticle(org.bukkit.Particle.PORTAL, finalTeleportLoc, 15, 0.5, 0.5, 0.5, 0.1);
+                newEntity.getWorld().playSound(finalTeleportLoc, Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 1.2f);
+
+                // Zero velocity
+                newEntity.setVelocity(new org.bukkit.util.Vector(0, 0, 0));
+            });
+        }
+    }
+
     private void shootTarget(Tower tower, Mob target) {
         double height = 2.5; // Default for 3-block multiblock
         if (tower.getStructureSize() != null) {
@@ -1238,13 +1644,13 @@ public class TowerManager {
             case FIRE -> {
                 int fireTicks = plugin.getTowerConfigManager().getStat(TowerType.FIRE, tower.getLevel(), "fire_ticks", 60 + (tower.getLevel() - 1) * 40);
                 double damage = tower.getDamage();
-                java.util.List<Mob> targets = getMobsInRadius(tower.getCenterLocation(), range, towerArena);
+                java.util.List<Mob> targets = getAllMobsInRadius(tower.getCenterLocation(), range, towerArena);
                 org.bukkit.NamespacedKey fireDmgKey = TDKeys.FIRE_DAMAGE;
                 for (Mob mob : targets) {
                     mob.setFireTicks(fireTicks);
                     mob.getPersistentDataContainer().set(fireDmgKey, org.bukkit.persistence.PersistentDataType.DOUBLE, damage);
-                    drawParticleLine(start, mob.getEyeLocation(), org.bukkit.Particle.FLAME);
                 }
+                drawWave(tower.getCenterLocation(), range, org.bukkit.Particle.FLAME);
                 start.getWorld().playSound(start, Sound.ENTITY_BLAZE_SHOOT, 0.8f, 1.0f);
             }
             case PRISMARINE -> {
@@ -1256,387 +1662,19 @@ public class TowerManager {
                     mob.damage(damage);
                     mob.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, slowDur, slowLvl - 1));
                     plugin.getMobManager().tryVexSplit(mob); // Vex splits when slowed
-                    drawParticleLine(start, mob.getEyeLocation(), org.bukkit.Particle.BUBBLE);
                 }
+                drawWave(tower.getCenterLocation(), range, org.bukkit.Particle.BUBBLE_POP);
                 start.getWorld().playSound(start, Sound.ENTITY_PLAYER_SPLASH, 0.8f, 1.2f);
             }
             case CHORUS -> {
-                // Chorus-immune mobs (e.g. Enderman) skip the rollback teleportation entirely.
-                if (isMobImmuneToTower(target, "CHORUS")) {
-                    return;
-                }
-                plugin.getMobManager().tryVexSplit(target); // Vex splits when teleported by Chorus
-                target.damage(tower.getDamage());
-
-                com.pauljang.towerDefense.entities.TDMob tdMob = null;
-                for (com.pauljang.towerDefense.entities.TDMob active : plugin.getMobManager().getActiveMobs()) {
-                    if (active.getEntity().equals(target)) {
-                        tdMob = active;
-                        break;
-                    }
-                }
-                if (tdMob != null) {
-                    // Get the teleport-back distance from config (in blocks, not waypoints)
-                    double blocksBack = plugin.getTowerConfigManager().getStat(TowerType.CHORUS, tower.getLevel(), "teleport_back", 10.0);
-
-                    Location currentLoc = target.getLocation();
-                    java.util.List<String> history = tdMob.getPathHistory();
-                    java.util.Map<String, com.pauljang.towerDefense.data.TDWaypoint> graph = tdMob.getWaypointGraph();
-
-
-                    if (history.isEmpty()) {
-                        return;
-                    }
-
-                    // Walk backwards along the path by blocksBack distance.
-                    // pathHistory includes currentWaypointId at the end (the waypoint the mob is targeting),
-                    // so the second-to-last entry is the waypoint the mob actually last passed through.
-
-                    if (history.size() < 2) {
-                        return;
-                    }
-
-                    // Start from the last waypoint the mob actually passed (not the current target)
-                    String lastPassedWpId = history.get(history.size() - 2);
-                    com.pauljang.towerDefense.data.TDWaypoint lastPassedWp = graph.get(lastPassedWpId);
-                    if (lastPassedWp == null) {
-                        return;
-                    }
-
-                    Location lastPassedLoc = lastPassedWp.getLocation();
-
-                    // Distance from current location back to the last passed waypoint
-                    double distToLastPassed = currentLoc.distance(lastPassedLoc);
-                    double remainingDist = blocksBack;
-
-                    Location teleportLoc = null;
-                    String newTargetWpId = null; // The waypoint the mob should target after teleport
-
-                    // Case 1: blocksBack is less than distance to last passed waypoint
-                    // Mob stays on current segment (between lastPassed and current target)
-                    if (remainingDist <= distToLastPassed) {
-                        // Interpolate horizontally only. currentLoc may be well above the path (flying
-                        // mobs like the Breeze hover at a height offset), so we must NOT carry its Y into
-                        // teleportLoc — the later height-offset adjustment re-adds that elevation, which
-                        // otherwise compounds and launches flying mobs steadily upward on every cast.
-                        org.bukkit.util.Vector direction = lastPassedLoc.toVector().subtract(currentLoc.toVector());
-                        direction.setY(0);
-                        if (direction.lengthSquared() > 1.0e-6) direction.normalize();
-                        teleportLoc = currentLoc.clone().add(direction.multiply(remainingDist));
-                        teleportLoc.setY(lastPassedLoc.getY()); // re-base onto the path's block level
-                        // Mob is still on same segment, keep current target waypoint
-                        newTargetWpId = history.get(history.size() - 1);
-                    } else {
-                        // Case 2: Need to go back past the last waypoint
-                        remainingDist -= distToLastPassed;
-                        Location walkbackLoc = lastPassedLoc.clone();
-
-                        // Walk backwards through earlier waypoints
-                        for (int i = history.size() - 2; i > 0; i--) {
-                            String currentWpId = history.get(i);
-                            String prevWpId = history.get(i - 1);
-
-                            com.pauljang.towerDefense.data.TDWaypoint prevWp = graph.get(prevWpId);
-                            if (prevWp == null) continue;
-
-                            Location prevLoc = prevWp.getLocation();
-                            double segmentDist = walkbackLoc.distance(prevLoc);
-
-                            if (remainingDist <= segmentDist) {
-                                // Found the segment - interpolate
-                                org.bukkit.util.Vector direction = prevLoc.toVector().subtract(walkbackLoc.toVector()).normalize();
-                                teleportLoc = walkbackLoc.clone().add(direction.multiply(remainingDist));
-                                // Mob is now between prevWp and currentWp, so it should target currentWp
-                                newTargetWpId = currentWpId;
-                                break;
-                            } else {
-                                // Keep going backwards
-                                remainingDist -= segmentDist;
-                                walkbackLoc = prevLoc.clone();
-                            }
-                        }
-
-                        // Fallback: if we ran out of path, go to waypoint 0 and target waypoint 1
-                        if (teleportLoc == null) {
-                            String firstWpId = history.get(0);
-                            com.pauljang.towerDefense.data.TDWaypoint firstWp = graph.get(firstWpId);
-                            if (firstWp != null) {
-                                teleportLoc = firstWp.getLocation().clone();
-                                // If there's a waypoint after 0, target it; otherwise target 0
-                                newTargetWpId = history.size() > 1 ? history.get(1) : firstWpId;
-                            }
-                        }
-                    }
-
-                    if (teleportLoc == null || newTargetWpId == null) {
-                        return;
-                    }
-
-                    // Store the new target waypoint to update after respawn
-                    final String finalNewTargetWpId = newTargetWpId;
-
-                    // Adjust Y coordinate - waypoints are at block level, mobs need to be higher
-                    // Check if this is a flying mob first
-                    String presetKey = target.getPersistentDataContainer().get(
-                        TDKeys.PRESET,
-                        org.bukkit.persistence.PersistentDataType.STRING
-                    );
-                    if (presetKey == null) presetKey = target.getType().name().toLowerCase();
-                    double heightOffset = plugin.getConfig().getDouble("mobs." + presetKey + ".height-offset", 0.0);
-
-                    if (heightOffset > 0.0) {
-                        // Flying mob - use heightOffset only (already includes base height)
-                        teleportLoc.add(0, heightOffset, 0);
-                    } else {
-                        // Ground mob - add 1 block to stand on top of waypoint block
-                        teleportLoc.add(0, 1, 0);
-                    }
-
-                    // CRITICAL: Do NOT change currentWaypointId or pathHistory!
-                    // The mob should keep targeting the same waypoint it was heading toward.
-                    // This way, after teleporting backwards, it must walk forward again to reach it.
-
-                    // Visual and audio effects at current location
-                    target.getWorld().spawnParticle(org.bukkit.Particle.PORTAL, currentLoc, 15, 0.5, 0.5, 0.5, 0.1);
-                    target.getWorld().playSound(currentLoc, Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 1.0f);
-
-
-                    // Store the final teleport location
-                    final Location finalTeleportLoc = teleportLoc;
-                    final Mob finalTarget = target;
-                    final com.pauljang.towerDefense.entities.TDMob finalTDMob = tdMob;
-
-                    // Pause movement for 10 ticks (0.5 seconds) to let the teleport stick
-                    tdMob.setTeleportedUntil(GameClock.now() + 10);
-
-                    // Defer teleport to next tick to avoid conflicts with movement system
-                    org.bukkit.Bukkit.getScheduler().runTask(plugin, () -> {
-                        // Stop pathfinder and zero velocity
-                        finalTarget.getPathfinder().stopPathfinding();
-                        finalTarget.setVelocity(new org.bukkit.util.Vector(0, 0, 0));
-
-                        // Ensure chunk is loaded
-                        if (!finalTeleportLoc.getChunk().isLoaded()) {
-                            finalTeleportLoc.getChunk().load();
-                        }
-
-                        // Check if entity is still valid
-                        if (!finalTarget.isValid() || finalTarget.isDead()) {
-                            return;
-                        }
-
-                        // Check if destination is safe (not inside blocks)
-                        org.bukkit.block.Block atFeet = finalTeleportLoc.getBlock();
-                        org.bukkit.block.Block atHead = finalTeleportLoc.clone().add(0, 1, 0).getBlock();
-
-                        // FORCE teleport by removing and re-spawning at new location
-                        // This bypasses all teleport checks and events
-                        org.bukkit.entity.EntityType entityType = finalTarget.getType();
-                        double health = finalTarget.getHealth();
-                        org.bukkit.attribute.AttributeInstance maxHealthAttr = finalTarget.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
-                        double maxHealth = maxHealthAttr != null ? maxHealthAttr.getValue() : 20.0;
-
-                        // Get all PDC data
-                        org.bukkit.persistence.PersistentDataContainer pdc = finalTarget.getPersistentDataContainer();
-
-                        // Check if mob is riding a vehicle (e.g., skeleton on skeleton horse)
-                        org.bukkit.entity.Entity vehicle = finalTarget.getVehicle();
-                        org.bukkit.entity.EntityType vehicleType = null;
-                        if (vehicle != null) {
-                            vehicleType = vehicle.getType();
-                        }
-
-                        // Check that TDMob is in activeMobs before removing
-                        boolean wasInList = plugin.getMobManager().removeActiveMob(finalTDMob);
-                        if (!wasInList) {
-                        }
-
-                        // Remove old entity and vehicle (but keep reference for copying data)
-                        if (vehicle != null) {
-                            vehicle.remove();
-                        }
-                        finalTarget.remove();
-
-                        // Spawn new vehicle first if there was one
-                        org.bukkit.entity.Entity newVehicle = null;
-                        if (vehicleType != null) {
-                            newVehicle = finalTeleportLoc.getWorld().spawnEntity(finalTeleportLoc, vehicleType);
-                            // Configure vehicle - use scoreboard team for collision
-                            if (newVehicle instanceof org.bukkit.entity.Mob vehicleMob) {
-                                org.bukkit.Bukkit.getMobGoals().removeAllGoals(vehicleMob);
-                                org.bukkit.scoreboard.Scoreboard scoreboard = org.bukkit.Bukkit.getScoreboardManager().getMainScoreboard();
-                                org.bukkit.scoreboard.Team tdMobTeam = scoreboard.getTeam("td_mobs");
-                                if (tdMobTeam == null) {
-                                    tdMobTeam = scoreboard.registerNewTeam("td_mobs");
-                                    tdMobTeam.setOption(org.bukkit.scoreboard.Team.Option.COLLISION_RULE, org.bukkit.scoreboard.Team.OptionStatus.NEVER);
-                                }
-                                tdMobTeam.addEntry(vehicleMob.getUniqueId().toString());
-                                vehicleMob.setRemoveWhenFarAway(false);
-                                vehicleMob.setPersistent(true);
-                            }
-                            // Mark the mount as a TD mob so it doesn't burn in sunlight (existing listener handles td_mob tag)
-                            if (newVehicle instanceof org.bukkit.entity.AbstractHorse horse) {
-                                horse.getPersistentDataContainer().set(
-                                    TDKeys.MOB,
-                                    org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
-                            }
-                        }
-
-                        // Spawn new entity at target location
-                        org.bukkit.entity.Mob newEntity = (org.bukkit.entity.Mob) finalTeleportLoc.getWorld().spawnEntity(
-                            finalTeleportLoc, entityType);
-
-                        // Mount the new entity on the new vehicle
-                        if (newVehicle != null) {
-                            newVehicle.addPassenger(newEntity);
-                        }
-
-                        // Restore properties - use scoreboard team for collision instead of setCollidable
-                        org.bukkit.scoreboard.Scoreboard scoreboard = org.bukkit.Bukkit.getScoreboardManager().getMainScoreboard();
-                        org.bukkit.scoreboard.Team tdMobTeam = scoreboard.getTeam("td_mobs");
-                        if (tdMobTeam == null) {
-                            tdMobTeam = scoreboard.registerNewTeam("td_mobs");
-                            tdMobTeam.setOption(org.bukkit.scoreboard.Team.Option.COLLISION_RULE, org.bukkit.scoreboard.Team.OptionStatus.NEVER);
-                        }
-                        tdMobTeam.addEntry(newEntity.getUniqueId().toString());
-                        newEntity.setRemoveWhenFarAway(false);
-                        newEntity.setPersistent(true);
-                        org.bukkit.Bukkit.getMobGoals().removeAllGoals(newEntity);
-
-                        // Copy ALL attributes from old entity to new entity
-                        if (maxHealthAttr != null) {
-                            org.bukkit.attribute.AttributeInstance newMaxHealthAttr = newEntity.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
-                            if (newMaxHealthAttr != null) {
-                                newMaxHealthAttr.setBaseValue(maxHealth);
-                                // Guard against NaN / out-of-range carried health (a source of the
-                                // "had NaN health set" console spam), clamping into the valid [0, max] band.
-                                double safeHealth = health;
-                                double newMax = newMaxHealthAttr.getValue();
-                                if (Double.isNaN(safeHealth) || safeHealth <= 0.0) safeHealth = newMax;
-                                newEntity.setHealth(Math.min(safeHealth, newMax));
-                            }
-                        }
-
-                        // Copy movement speed
-                        org.bukkit.attribute.AttributeInstance oldSpeed = finalTarget.getAttribute(org.bukkit.attribute.Attribute.MOVEMENT_SPEED);
-                        if (oldSpeed != null) {
-                            org.bukkit.attribute.AttributeInstance newSpeed = newEntity.getAttribute(org.bukkit.attribute.Attribute.MOVEMENT_SPEED);
-                            if (newSpeed != null) {
-                                newSpeed.setBaseValue(oldSpeed.getBaseValue());
-                            }
-                        }
-
-                        // Copy knockback resistance
-                        org.bukkit.attribute.AttributeInstance oldKB = finalTarget.getAttribute(org.bukkit.attribute.Attribute.KNOCKBACK_RESISTANCE);
-                        if (oldKB != null) {
-                            org.bukkit.attribute.AttributeInstance newKB = newEntity.getAttribute(org.bukkit.attribute.Attribute.KNOCKBACK_RESISTANCE);
-                            if (newKB != null) {
-                                newKB.setBaseValue(oldKB.getBaseValue());
-                            }
-                        }
-
-                        // Copy armor
-                        org.bukkit.attribute.AttributeInstance oldArmor = finalTarget.getAttribute(org.bukkit.attribute.Attribute.ARMOR);
-                        if (oldArmor != null) {
-                            org.bukkit.attribute.AttributeInstance newArmor = newEntity.getAttribute(org.bukkit.attribute.Attribute.ARMOR);
-                            if (newArmor != null) {
-                                newArmor.setBaseValue(oldArmor.getBaseValue());
-                            }
-                        }
-
-                        // Copy equipment
-                        if (finalTarget.getEquipment() != null && newEntity.getEquipment() != null) {
-                            newEntity.getEquipment().setHelmet(finalTarget.getEquipment().getHelmet());
-                            newEntity.getEquipment().setItemInMainHand(finalTarget.getEquipment().getItemInMainHand());
-                        }
-
-                        // Copy baby/adult state for zombies
-                        if (newEntity instanceof org.bukkit.entity.Zombie newZombie && finalTarget instanceof org.bukkit.entity.Zombie oldZombie) {
-                            newZombie.setBaby(oldZombie.isBaby());
-                        }
-
-                        // Copy gravity
-                        newEntity.setGravity(finalTarget.hasGravity());
-
-                        // Copy all PDC data to new entity
-                        for (org.bukkit.NamespacedKey key : pdc.getKeys()) {
-                            // Copy each data type
-                            if (pdc.has(key, org.bukkit.persistence.PersistentDataType.STRING)) {
-                                newEntity.getPersistentDataContainer().set(key, org.bukkit.persistence.PersistentDataType.STRING,
-                                    pdc.get(key, org.bukkit.persistence.PersistentDataType.STRING));
-                            } else if (pdc.has(key, org.bukkit.persistence.PersistentDataType.INTEGER)) {
-                                newEntity.getPersistentDataContainer().set(key, org.bukkit.persistence.PersistentDataType.INTEGER,
-                                    pdc.get(key, org.bukkit.persistence.PersistentDataType.INTEGER));
-                            } else if (pdc.has(key, org.bukkit.persistence.PersistentDataType.BYTE)) {
-                                newEntity.getPersistentDataContainer().set(key, org.bukkit.persistence.PersistentDataType.BYTE,
-                                    pdc.get(key, org.bukkit.persistence.PersistentDataType.BYTE));
-                            } else if (pdc.has(key, org.bukkit.persistence.PersistentDataType.LONG)) {
-                                newEntity.getPersistentDataContainer().set(key, org.bukkit.persistence.PersistentDataType.LONG,
-                                    pdc.get(key, org.bukkit.persistence.PersistentDataType.LONG));
-                            } else if (pdc.has(key, org.bukkit.persistence.PersistentDataType.DOUBLE)) {
-                                newEntity.getPersistentDataContainer().set(key, org.bukkit.persistence.PersistentDataType.DOUBLE,
-                                    pdc.get(key, org.bukkit.persistence.PersistentDataType.DOUBLE));
-                            }
-                        }
-
-                        // Update TDMob to point to new entity using reflection
-                        java.lang.reflect.Field entityField;
-                        try {
-                            entityField = finalTDMob.getClass().getDeclaredField("entity");
-                            entityField.setAccessible(true);
-                            entityField.set(finalTDMob, newEntity);
-                        } catch (Exception e) {
-                            e.printStackTrace();
-                            // If reflection fails, the mob will be lost - clean up new entity
-                            newEntity.remove();
-                            return;
-                        }
-
-                        // Update the mob's waypoint state to match its new position on the path
-                        // Trim history to only include waypoints before the new target
-                        java.util.List<String> newHistory = new java.util.ArrayList<>();
-                        for (String wpId : finalTDMob.getPathHistory()) {
-                            if (wpId.equals(finalNewTargetWpId)) {
-                                break;
-                            }
-                            newHistory.add(wpId);
-                        }
-                        finalTDMob.setPathHistory(newHistory);
-                        finalTDMob.setCurrentWaypointId(finalNewTargetWpId);
-
-                        // Re-add to active mobs - CRITICAL for mob to continue existing
-                        plugin.getMobManager().addActiveMob(finalTDMob);
-
-                        // Update health bar
-                        plugin.getMobManager().updateHealthBar(newEntity);
-
-
-                        // Effects at destination
-                        newEntity.getWorld().spawnParticle(org.bukkit.Particle.PORTAL, finalTeleportLoc, 15, 0.5, 0.5, 0.5, 0.1);
-                        newEntity.getWorld().playSound(finalTeleportLoc, Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 1.2f);
-
-                        // Zero velocity
-                        newEntity.setVelocity(new org.bukkit.util.Vector(0, 0, 0));
-                    });
-                }
+                for (Mob mob : chorusTargets(tower, target, towerArena)) teleportBack(tower, mob);
             }
             case POISON -> {
                 int poisonDur = plugin.getTowerConfigManager().getStat(TowerType.POISON, tower.getLevel(), "poison_duration", 60 + (tower.getLevel() - 1) * 20);
                 double damage = tower.getDamage();
                 java.util.List<Mob> targets = getMobsInRadius(tower.getCenterLocation(), range, towerArena);
                 
-                // Draw radial/area poison cloud instead of focused witch particle beams
-                Location center = tower.getCenterLocation();
-                for (double r = 1.0; r <= range; r += 1.5) {
-                    int count = (int) (2 * Math.PI * r * 1.5);
-                    for (int i = 0; i < count; i++) {
-                        double angle = (2 * Math.PI / count) * i;
-                        double x = Math.cos(angle) * r;
-                        double z = Math.sin(angle) * r;
-                        Location pLoc = center.clone().add(x, 1.0, z);
-                        center.getWorld().spawnParticle(org.bukkit.Particle.WITCH, pLoc, 1, 0.1, 0.1, 0.1, 0.0);
-                    }
-                }
+                drawWave(tower.getCenterLocation(), range, org.bukkit.Particle.WITCH);
 
                 org.bukkit.NamespacedKey poisonDmgKey = TDKeys.POISON_DAMAGE;
                 org.bukkit.NamespacedKey poisonedUntilKey = TDKeys.POISONED_UNTIL;
@@ -1657,7 +1695,13 @@ public class TowerManager {
             case ICE -> {
                 int slowDur = plugin.getTowerConfigManager().getStat(TowerType.ICE, tower.getLevel(), "freeze_duration", 40 + (tower.getLevel() - 1) * 20);
                 double damage = tower.getDamage();
-                java.util.List<Mob> targets = getMobsInRadius(tower.getCenterLocation(), range, towerArena);
+                // The tower fires as soon as the first mob is in range, when the ones behind it are not yet. So the
+                // cold also spreads around that mob, further with every tier.
+                double spread = freezeRadius(tower.getLevel());
+                java.util.Set<Mob> targets = new java.util.LinkedHashSet<>(getMobsInRadius(tower.getCenterLocation(), range, towerArena));
+                targets.addAll(getMobsInRadius(target.getLocation(), spread, towerArena));
+                drawWave(tower.getCenterLocation(), range, org.bukkit.Particle.SNOWFLAKE);
+                drawWave(target.getLocation(), spread, org.bukkit.Particle.SNOWFLAKE);
                 org.bukkit.NamespacedKey freezeKey = TDKeys.FROZEN_UNTIL;
                 // Ice Tower (Freeze) checks td_freeze_immune; Prismarine (Slow) keeps td_slow_immune.
                 org.bukkit.NamespacedKey freezeImmuneKey = TDKeys.FREEZE_IMMUNE;
@@ -1676,7 +1720,6 @@ public class TowerManager {
                     // Apply slowness II to visually slow/halt animations and trigger the snowflake indicator
                     mob.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, slowDur, 2));
                     plugin.getMobManager().tryVexSplit(mob); // Vex splits when frozen/stunned
-                    drawParticleLine(start, mob.getEyeLocation(), org.bukkit.Particle.SNOWFLAKE);
                 }
                 start.getWorld().playSound(start, Sound.BLOCK_POWDER_SNOW_BREAK, 0.8f, 1.2f);
             }
@@ -1732,9 +1775,11 @@ public class TowerManager {
             case DRIPSTONE -> {
                 playDripstoneStrike(tower, target.getLocation(), tower.getDamage(), target, false);
 
-                // T3 "Cave-In": a 3-wide, 5-long wave of spikes sweeps back down the path behind
-                // the target, damaging everything in the lane.
-                if (tower.getLevel() >= 3) {
+                // "Cave-In": spikes sweep back down the path behind the target, damaging everything in the
+                // lane. T2 drops a single file of 3, T3 a wave 3 wide and 5 long.
+                int rows = plugin.getTowerConfigManager().getStat(TowerType.DRIPSTONE, tower.getLevel(), "spike_rows", 0);
+                int side = plugin.getTowerConfigManager().getStat(TowerType.DRIPSTONE, tower.getLevel(), "spike_columns", 1) / 2;
+                if (rows > 0) {
                     com.pauljang.towerDefense.entities.TDMob tdMob = plugin.getMobManager().getActiveMobs().stream()
                             .filter(m -> m.getEntity().equals(target)).findFirst().orElse(null);
 
@@ -1755,9 +1800,8 @@ public class TowerManager {
 
                             double waveDamage = tower.getDamage() * 0.5;
 
-                            // 5 blocks back, 3 blocks wide
-                            for (int length = 1; length <= 5; length++) {
-                                for (int width = -1; width <= 1; width++) {
+                            for (int length = 1; length <= rows; length++) {
+                                for (int width = -side; width <= side; width++) {
                                     Location strikeLoc = currentLoc.clone()
                                             .add(backDir.clone().multiply(length))
                                             .add(rightDir.clone().multiply(width));
@@ -1985,7 +2029,19 @@ public class TowerManager {
         }
     }
 
+    /** True for mobs that only Fire Towers can touch, such as high-tier Spiders. */
+    public static boolean isUnseen(Mob mob) {
+        return mob.hasPotionEffect(PotionEffectType.INVISIBILITY);
+    }
+
+    /** The mobs towers can affect. Leaves out invisible ones, which are only for Fire Towers. */
     public java.util.List<Mob> getMobsInRadius(Location center, double radius, String arena) {
+        java.util.List<Mob> seen = getAllMobsInRadius(center, radius, arena);
+        seen.removeIf(TowerManager::isUnseen);
+        return seen;
+    }
+
+    private java.util.List<Mob> getAllMobsInRadius(Location center, double radius, String arena) {
         java.util.List<Mob> result = new java.util.ArrayList<>();
         double radiusSq = radius * radius;
         for (com.pauljang.towerDefense.entities.TDMob tdMob : plugin.getMobManager().getActiveMobs()) {
@@ -2145,6 +2201,28 @@ public class TowerManager {
         return false;
     }
 
+    /** A ring of particles that grows from the center to the given radius, one step per tick. */
+    private void drawWave(Location center, double radius, org.bukkit.Particle particle) {
+        final Location middle = center.clone().add(0, 1.0, 0);
+        new BukkitRunnable() {
+            double r = 1.0;
+            @Override
+            public void run() {
+                // The match world can be gone before the wave has finished.
+                if (r > radius || !middle.isWorldLoaded()) {
+                    cancel();
+                    return;
+                }
+                int count = (int) (2 * Math.PI * r * 1.5);
+                for (int i = 0; i < count; i++) {
+                    double angle = 2 * Math.PI * i / count;
+                    middle.getWorld().spawnParticle(particle, middle.clone().add(Math.cos(angle) * r, 0, Math.sin(angle) * r), 1, 0.1, 0.1, 0.1, 0.0);
+                }
+                r += 1.0;
+            }
+        }.runTaskTimer(plugin, 0L, 1L);
+    }
+
     private void drawParticleLine(Location start, Location end, org.bukkit.Particle particle) {
         double distance = start.distance(end);
         org.bukkit.util.Vector direction = end.toVector().subtract(start.toVector()).normalize();
@@ -2155,9 +2233,14 @@ public class TowerManager {
         }
     }
 
-    /** Gold cost to re-enable a Wither-disabled tower: its base (Tier 1) build cost. */
+    /**
+     * Gold cost to re-enable a Wither-disabled tower: its base (Tier 1) build cost, or the configured share of
+     * everything paid for the tower if that is more.
+     */
     public int getReenableGoldCost(Tower tower) {
-        return plugin.getTowerConfigManager().getCost(tower.getType(), 1, tower.getType().getCost());
+        int base = plugin.getTowerConfigManager().getCost(tower.getType(), 1, tower.getType().getCost());
+        double percent = plugin.getConfig().getDouble("game.armageddon-repair-cost-percent", 0);
+        return Math.max(base, (int) (Math.round(tower.getTotalValue() * percent / 100.0 / 5.0) * 5));
     }
 
     /** TD-XP cost to re-enable a Wither-disabled tower: ~20% of its gold cost, min 15, rounded to 5. */
@@ -2236,14 +2319,20 @@ public class TowerManager {
                 ChatColor.GRAY + "Speed Boost: " + ChatColor.YELLOW + "30% (x0.7 Cooldown)"
             ));
         } else {
-            gui.setItem(13, createGUIItem(
-                Material.BOOK,
-                ChatColor.GREEN + "Tower Stats (" + tower.getType().getDisplayName() + tower.getDisplayPathSuffix() + ")",
+            java.util.List<String> stats = new java.util.ArrayList<>(java.util.List.of(
                 ChatColor.GRAY + "Level: " + ChatColor.YELLOW + tower.getLevel(),
                 ChatColor.GRAY + "Range: " + ChatColor.YELLOW + tower.getRange(),
                 ChatColor.GRAY + "Damage: " + ChatColor.YELLOW + String.format("%.1f", tower.getDamage()),
-                ChatColor.GRAY + "Attack Speed: " + ChatColor.YELLOW + String.format("%.1fs", tower.getCooldown() / 20.0),
-                ChatColor.GRAY + "Targeting: " + ChatColor.YELLOW + tower.getTargetingMode().getDisplayName()
+                ChatColor.GRAY + "Attack Speed: " + ChatColor.YELLOW + String.format("%.1fs", tower.getCooldown() / 20.0)));
+            if (usesTargeting(tower)) {
+                stats.add(ChatColor.GRAY + "Targeting: " + ChatColor.YELLOW + tower.getTargetingMode().getDisplayName());
+            } else if (tower.getType() == TowerType.ICE) {
+                stats.add(ChatColor.GRAY + "Freeze Radius: " + ChatColor.YELLOW + freezeRadius(tower.getLevel()));
+            }
+            gui.setItem(13, createGUIItem(
+                Material.BOOK,
+                ChatColor.GREEN + "Tower Stats (" + tower.getType().getDisplayName() + tower.getDisplayPathSuffix() + ")",
+                stats.toArray(new String[0])
             ));
         }
 
@@ -2289,15 +2378,25 @@ public class TowerManager {
                     ChatColor.GRAY + " - Boost Range: " + ChatColor.YELLOW + tower.getRange() + ChatColor.GREEN + " -> " + nextRange
                 ));
             } else {
-                gui.setItem(22, createGUIItem(
-                    Material.ANVIL,
-                    ChatColor.GOLD + "Upgrade Tower (Lvl " + tower.getLevel() + " -> " + nextLvl + ")",
+                java.util.List<String> lore = new java.util.ArrayList<>(java.util.List.of(
                     ChatColor.GRAY + "Cost: " + ChatColor.YELLOW + cost + " Gold",
                     "",
                     ChatColor.GRAY + "Stats Increase:",
                     ChatColor.GRAY + " - Range: " + ChatColor.YELLOW + tower.getRange() + ChatColor.GREEN + " -> " + nextRange,
                     ChatColor.GRAY + " - Damage: " + ChatColor.YELLOW + String.format("%.1f", tower.getDamage()) + ChatColor.GREEN + " -> " + String.format("%.1f", nextDamage),
-                    ChatColor.GRAY + " - Speed: " + ChatColor.YELLOW + String.format("%.1fs", tower.getCooldown() / 20.0) + ChatColor.GREEN + " -> " + String.format("%.1fs", nextCooldown / 20.0)
+                    ChatColor.GRAY + " - Speed: " + ChatColor.YELLOW + String.format("%.1fs", tower.getCooldown() / 20.0) + ChatColor.GREEN + " -> " + String.format("%.1fs", nextCooldown / 20.0)));
+                if (tower.getType() == TowerType.CHORUS) {
+                    lore.add(ChatColor.GRAY + " - Mobs teleported: " + ChatColor.YELLOW + chorusCount(tower.getLevel()) + ChatColor.GREEN + " -> " + chorusCount(nextLvl));
+                } else if (tower.getType() == TowerType.DRIPSTONE) {
+                    lore.add(ChatColor.GRAY + " - Spikes: " + ChatColor.YELLOW + spikeCount(tower.getLevel()) + ChatColor.GREEN + " -> " + spikeCount(nextLvl));
+                }
+                if (tower.getType() == TowerType.ICE) {
+                    lore.add(ChatColor.GRAY + " - Freeze Radius: " + ChatColor.YELLOW + freezeRadius(tower.getLevel()) + ChatColor.GREEN + " -> " + freezeRadius(nextLvl));
+                }
+                gui.setItem(22, createGUIItem(
+                    Material.ANVIL,
+                    ChatColor.GOLD + "Upgrade Tower (Lvl " + tower.getLevel() + " -> " + nextLvl + ")",
+                    lore.toArray(new String[0])
                 ));
             }
         } else {
@@ -2339,7 +2438,7 @@ public class TowerManager {
                 ChatColor.RED + "" + ChatColor.BOLD + "Redstone Boost Status",
                 affectedLores.toArray(new String[0])
             ));
-        } else {
+        } else if (usesTargeting(tower)) {
             gui.setItem(31, createGUIItem(
                 Material.COMPASS,
                 ChatColor.AQUA + "Targeting Mode",
@@ -2844,7 +2943,8 @@ public class TowerManager {
             ChatColor.GRAY + "Damage: " + ChatColor.YELLOW + chorusDamage + " HP",
             ChatColor.GRAY + "Teleport Cooldown: " + ChatColor.YELLOW + chorusSpeed + "s",
             "",
-            ChatColor.GRAY + "Teleports leading mob backwards on path."
+            ChatColor.GRAY + "Teleports leading mob backwards on path.",
+            ChatColor.GRAY + "T2: " + chorusCount(2) + " mobs at once. T3: " + chorusCount(3) + " mobs."
         ));
 
         // Slot 14: Redstone Tower
@@ -2888,7 +2988,8 @@ public class TowerManager {
             ChatColor.GRAY + "Damage: " + ChatColor.YELLOW + iceDamage + " HP",
             ChatColor.GRAY + "Attack Speed: " + ChatColor.YELLOW + iceSpeed + "s",
             "",
-            ChatColor.GRAY + "Applies Slowness to all mobs in radius."
+            ChatColor.GRAY + "Freezes all mobs in radius, and those within " + freezeRadius(1) + " blocks",
+            ChatColor.GRAY + "of the first one. T2: " + freezeRadius(2) + ". T3: " + freezeRadius(3) + "."
         ));
 
         // Slot 28: Golem Tower
@@ -2938,8 +3039,9 @@ public class TowerManager {
             ChatColor.GRAY + "Damage: " + ChatColor.YELLOW + dripDamage + " HP",
             ChatColor.GRAY + "Attack Speed: " + ChatColor.YELLOW + dripSpeed + "s",
             "",
-            ChatColor.GRAY + "Heavy single-target spike strikes. Has 4 tiers.",
-            ChatColor.GRAY + "T2+: hazard tiles (+15% dmg taken). T3+: cave-in sweep."
+            ChatColor.GRAY + "Heavy spike strikes. Has 3 tiers.",
+            ChatColor.GRAY + "T2: " + spikeCount(2) + " spikes at once. T3: " + spikeCount(3) + " spikes.",
+            ChatColor.GRAY + "T2+: hazard tiles (+15% dmg taken)."
         ));
 
         // --- Thunder Tower ---

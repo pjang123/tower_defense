@@ -12,6 +12,8 @@ game:
   armageddon-mob-growth: 0
   # The Withers disable towers twice as fast every this many minutes of Armageddon. 0 keeps the pace at about one every 8 seconds.
   armageddon-skull-doubling-minutes: 0
+  # A repair costs this share of everything paid for the tower, but at least its level 1 price.
+  armageddon-repair-cost-percent: 0
   challenge-timeout-seconds: 30
   # Number of players required to fill a match queue and start a game.
   # Players are alternated between Blue (Arena 1) and Red (Arena 2) teams,
@@ -26,6 +28,7 @@ combat:
 
 economy:
   kill-gold-percent: 20           # gold for killing a mob, as a share of its price
+  mob-unlock-cost-multiplier: 1.0 # EXP to unlock mob tiers. 1.0 is 400, 1200, 3000 and 6500 for tiers 2 to 5
 
 # Spells configuration (costs in gold, durations in seconds)
 spells:
