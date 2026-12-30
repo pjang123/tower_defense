@@ -10,6 +10,7 @@ import shutil
 import socket
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 SIM_DIR = Path(__file__).resolve().parent.parent
@@ -178,8 +179,13 @@ class Server:
             self._send({"actions": actions})
         self._send({})
         self._expect("ready")
-        logs = list((self.dir / "plugins/Tower_Defense/match-logs").glob(f"*_{message['match_id'][:8]}.jsonl"))
-        return message, logs[0].read_text(encoding="utf-8")
+        folder, name = self.dir / "plugins/Tower_Defense/match-logs", f"*_{message['match_id'][:8]}.jsonl"
+        for _ in range(600):  # the game saves the log in the background, so its last line can come a little later
+            text = "".join(f.read_text(encoding="utf-8") for f in folder.glob(name))
+            if text.endswith("\n") and json.loads(text.splitlines()[-1])["event"] in ("match_end", "match_aborted"):
+                break
+            time.sleep(0.1)
+        return message, text
 
     def close(self):
         try:

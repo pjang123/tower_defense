@@ -2649,9 +2649,10 @@ public class GameManager {
         match.getLog().close();
     }
 
-    /** Closes the logs of any running matches when the server stops. */
+    /** Closes the logs of any running matches when the server stops, and waits until they are saved. */
     public void closeMatchLogs() {
         activeMatches.values().forEach(this::abortMatchLog);
+        MatchLog.finishWriting(plugin);
     }
 
     /**

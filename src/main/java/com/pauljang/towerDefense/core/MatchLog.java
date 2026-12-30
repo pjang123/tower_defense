@@ -19,6 +19,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Records one match as JSON Lines in {@code plugins/Tower_Defense/match-logs/}: one event per line, in
@@ -26,7 +29,8 @@ import java.util.UUID;
  *
  * <p>{@code tick} counts from the moment the match went live (the start of the build phase). A file with
  * no {@code match_end} or {@code match_aborted} line was cut off, e.g. by a server crash. Logging must
- * never break a match, so an I/O error only logs a warning and stops this file.
+ * never break or delay a match, so the files are written on a thread of their own, and an I/O error only logs a
+ * warning and stops this file.
  */
 public final class MatchLog {
 
@@ -35,11 +39,20 @@ public final class MatchLog {
     private static final Gson GSON = new GsonBuilder().serializeNulls().disableHtmlEscaping().create();
     private static final DateTimeFormatter FILE_TIME =
             DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneId.systemDefault());
+    /** Does everything that touches the disk, one thing at a time and in order. The game never waits for it. */
+    private static final ExecutorService DISK = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "Match log");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private static final int STOP_SECONDS = 20; // how long a stopping server waits for a slow disk
 
     private final TowerDefense plugin;
     private final Match match;
     private final long originTick = GameClock.now();
-    private BufferedWriter writer;
+    private BufferedWriter writer; // only used on the disk thread
+    private boolean failed; // only used on the disk thread
+    private volatile boolean open = true;
     private BukkitTask snapshotTask;
 
     private MatchLog(TowerDefense plugin, Match match) {
@@ -52,15 +65,12 @@ public final class MatchLog {
         if (!plugin.getConfig().getBoolean("match-log.enabled", true)) return;
         MatchLog log = new MatchLog(plugin, match);
         Instant now = Instant.now();
-        try {
-            Path dir = plugin.getDataFolder().toPath().resolve("match-logs");
+        Path dir = plugin.getDataFolder().toPath().resolve("match-logs");
+        Path file = dir.resolve(FILE_TIME.format(now) + "_" + match.getMatchId().toString().substring(0, 8) + ".jsonl");
+        log.onDisk(() -> {
             Files.createDirectories(dir);
-            log.writer = Files.newBufferedWriter(dir.resolve(
-                    FILE_TIME.format(now) + "_" + match.getMatchId().toString().substring(0, 8) + ".jsonl"));
-        } catch (IOException e) {
-            plugin.getLogger().warning("Could not create the match log: " + e.getMessage());
-            return;
-        }
+            log.writer = Files.newBufferedWriter(file);
+        });
         match.setLog(log);
 
         List<Object> players = new ArrayList<>();
@@ -85,37 +95,47 @@ public final class MatchLog {
 
     /** Writes one event. {@code keyValues} alternates field names and JSON-friendly values. */
     public void event(String type, Object... keyValues) {
-        if (writer == null) return;
+        if (!open) return;
         Map<String, Object> line = new LinkedHashMap<>();
         line.put("tick", GameClock.now() - originTick);
         line.put("event", type);
         line.putAll(fields(keyValues));
-        try {
-            writer.write(GSON.toJson(line));
+        String json = GSON.toJson(line); // now, because the match goes on changing
+        onDisk(() -> {
+            writer.write(json);
             writer.write('\n');
-        } catch (IOException e) {
-            fail(e);
-        }
+        });
     }
 
     /** Stops the snapshots and closes the file. Safe to call more than once. */
     void close() {
         if (snapshotTask != null) snapshotTask.cancel();
-        if (writer == null) return;
-        try {
+        if (!open) return;
+        open = false;
+        onDisk(() -> {
             writer.close();
-        } catch (IOException e) {
-            plugin.getLogger().warning("Could not finish the match log: " + e.getMessage());
+            writer = null;
+        });
+    }
+
+    /** Waits until everything is on the disk. Only for when the server stops; nothing can be logged afterwards. */
+    static void finishWriting(TowerDefense plugin) {
+        DISK.shutdown();
+        try {
+            if (!DISK.awaitTermination(STOP_SECONDS, TimeUnit.SECONDS)) {
+                plugin.getLogger().warning("The disk is too slow, so the last lines of a match log may be missing.");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
-        writer = null;
     }
 
     boolean isOpen() {
-        return writer != null;
+        return open;
     }
 
     private void snapshot() {
-        if (writer == null || match.getCurrentState() != GameState.ACTIVE) return;
+        if (!open || match.getCurrentState() != GameState.ACTIVE) return;
         Map<String, Integer> mobs = new LinkedHashMap<>();
         for (var mob : match.getActiveMobs()) mobs.merge(mob.getArena(), 1, Integer::sum);
         event("snapshot",
@@ -124,11 +144,7 @@ public final class MatchLog {
                 "mobs_alive", mobs,
                 "mob_damage_taken", match.getMobDamageTaken(),
                 "players", playerStats());
-        try {
-            if (writer != null) writer.flush(); // a crash loses at most one interval
-        } catch (IOException e) {
-            fail(e);
-        }
+        onDisk(() -> writer.flush()); // a crash loses at most one interval
     }
 
     /** Current economy and running totals for every player. */
@@ -147,9 +163,27 @@ public final class MatchLog {
         return players;
     }
 
-    private void fail(IOException e) {
-        plugin.getLogger().warning("Match log stopped: " + e.getMessage());
-        close();
+    private interface DiskWork {
+        void run() throws IOException;
+    }
+
+    /** Runs this on the disk thread, after everything before it. The first error ends the log. */
+    private void onDisk(DiskWork work) {
+        DISK.execute(() -> {
+            if (failed) return;
+            try {
+                work.run();
+            } catch (IOException e) {
+                failed = true;
+                open = false;
+                plugin.getLogger().warning("Match log stopped: " + e.getMessage());
+                try {
+                    if (writer != null) writer.close();
+                } catch (IOException ignored) {
+                    // it has already been reported
+                }
+            }
+        });
     }
 
     private static Map<String, Object> fields(Object... keyValues) {
