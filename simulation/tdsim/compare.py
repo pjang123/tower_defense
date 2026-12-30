@@ -22,16 +22,17 @@ NOW = json.loads(game.CURRENT.read_text(encoding="utf-8")) if game.CURRENT.exist
 CHANGES = {
     "Dearer spiders": {"mob_price": {"spider": 1.5}},
     "Weaker spiders and breezes": {"mob_power": {"spider": 0.7, "breeze": 0.8}},
-    "Stronger castles": {"castle_health": 2000},
     "Dearer unlocks": {"unlock_cost": 1.75},
 }
 CHANGES["All together"] = {k: v for change in CHANGES.values() for k, v in change.items()}
+CHANGES["Half-health spiders"] = {"mob_power": {"spider": 0.5}}
 CHANGES = {"Current numbers": NOW, **{name: {**NOW, **change} for name, change in CHANGES.items()}}
 
 
 def better_half(folder):
-    """Records of a learn run's last two generations, and the players that scored above the middle in them."""
-    records = [json.loads(f.read_text(encoding="utf-8")) for g in sorted(folder.glob("gen[0-9][0-9]"))[-2:] for f in sorted(g.glob("match_*.json"))]
+    """The players of a learn run's last two generations, or of a coach run, that scored above the middle; and the maps."""
+    groups = sorted(folder.glob("gen[0-9][0-9]"))[-2:] or sorted(folder.glob("round[0-9][0-9]"))
+    records = [json.loads(f.read_text(encoding="utf-8")) for g in groups for f in sorted(g.glob("match_*.json"))]
     points, players = {}, {}
     for r in records:
         for s, won in zip(r["strategies"], (score(r), 1 - score(r))):
@@ -42,12 +43,25 @@ def better_half(folder):
     return [players[n] for n in ranked[:len(ranked) // 2]], [r["map"] for r in records]
 
 
-def matchups(folder, count, rng, ai="", ai_count=0):
+def matchups(folders, count, rng, ai="", ai_count=0):
     """(group, map, player, player). The seeds are fixed, so every set of numbers meets identical players."""
+    folder = folders[0]
     if not (folder / "matches").exists():
-        players, maps = better_half(folder)
-        return [("Best players", rng.choice(maps), *rng.sample(players, 2)) for _ in range(count)]
+        halves = [better_half(f) for f in folders]
+        maps = [m for _, played in halves for m in played]
+        # Take turns between the runs, so that each supplies as many players. No matchup is played twice.
+        jobs, used = [], set()
+        while len(jobs) < count:
+            (a, _), (b, _) = halves[len(jobs) % len(halves)], halves[(len(jobs) // 2) % len(halves)]
+            map_id, one, two = rng.choice(maps), rng.choice(a), rng.choice(b)
+            if one.name != two.name and (key := (map_id, frozenset((one.name, two.name)))) not in used:
+                used.add(key)
+                jobs.append(("Best players", map_id, one, two))
+        return jobs
     records = [json.loads(f.read_text(encoding="utf-8")) for f in sorted((folder / "matches").glob("match_*.json"))]
+    if "round" not in records[0]:  # a fair test: replay the matches that reached Armageddon, to test its rules
+        late = [r for r in records if r["result"]["armageddon"]]
+        return [("Reached Armageddon", r["map"], *(Strategy(**s) for s in r["strategies"])) for r in rng.sample(late, min(count, len(late)))]
     stuck = [r for r in records if r["result"]["timeout"]]
     last = max(r["round"] for r in records)
     best = [r for r in records if r["round"] >= last - 1 and not any("(dealt)" in name or "beginner" in name.lower() for name in r["labels"])]
@@ -98,8 +112,15 @@ def compare(args, folder):
     pool.ai_learns = False  # an AI that improved along the way would make the later changes look better
     print(f"{len(jobs)} matchups, {pool.workers} matches at a time", flush=True)
     results, original, table = [], None, []
+    changes = CHANGES
+    if args.changes:
+        changes = {name: {**NOW, **change} for name, change in json.loads(args.changes.read_text(encoding="utf-8")).items()}
+        unknown = {k for change in changes.values() for k in change} - set(game.ORIGINAL)
+        if unknown:
+            raise SystemExit(f"These settings don't exist: {', '.join(sorted(unknown))}")
+    (folder / "changes.json").write_text(json.dumps(changes, indent=1), encoding="utf-8")
     try:
-        for name, change in {"Original numbers": {}, **CHANGES}.items():
+        for name, change in (changes if args.changes else {"Original numbers": {}, **changes}).items():
             if original and args.only and name not in args.only:
                 continue
             pool.start(game.tweak({**game.ORIGINAL, **change}, source))

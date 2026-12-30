@@ -7,11 +7,13 @@ Every round has three kinds of matches:
             what, so these show which towers and mobs are too strong or too weak
 
 What moves which number:
-  matches too short   castle health and tower damage up, mob health and mob damage down, all by the same share
+  matches too short   tower damage up, mob health and mob damage down, all by the same share
   matches too long    the other way round
   tower or mob wins too often   its price goes up, and its damage (tower) or health (mob) down
   one player alone kills a typical mob too fast or too slowly   sword damage, bow damage, each on its own
   being ahead on gold halfway decides too many matches   less late income, more gold for kills; and vice versa
+
+Castle health never changes: it is a fixed number, chosen by hand.
 """
 import json
 import math
@@ -40,7 +42,7 @@ WEAPON_STEP = 0.15
 # Measured in matches: (damage per second, damage per hit) at each level.
 WEAPONS = {"sword": [(6.4, 4), (8, 5), (9.6, 6), (11.2, 7), (12.8, 8)], "bow": [(14, 10.5), (30, 15), (50, 20)]}
 GOLD_LEAD_WINS = (0.55, 0.70)  # how often the player who is ahead on gold halfway should win
-LIMITS = {"castle_health": (500, 3000), "tower_damage": (0.6, 1.8), "mob_health": (0.5, 1.6), "mob_damage": (0.4, 2),
+LIMITS = {"tower_damage": (0.6, 1.8), "mob_health": (0.5, 1.6), "mob_damage": (0.4, 2),
           "sword_damage": (0.5, 4), "bow_damage": (0.4, 2.5), "late_income": (0.5, 1.6), "kill_gold": (10, 50)}
 ITEM_LIMITS = (0.6, 1.6)
 NAMES = {"castle_health": "Castle health", "tower_damage": "Tower damage", "mob_health": "Mob health", "mob_damage": "Mob damage",
@@ -52,7 +54,7 @@ def dealt(player, rng):
     """The same player with random towers and mobs."""
     mix = {t + (":" + rng.choice(PATHS[t]) if t in PATHS else ""): rng.randint(1, 3) for t in rng.sample(TOWERS, 3)}
     tuned = {**player.tuned, "mix": mix, "mobs": rng.sample(MOBS, 2),
-             "plan": {**player.tuned["plan"], "holder": ""}}  # only what was dealt
+             "plan": {**player.tuned["plan"], "holder": "", "in_turn": True}}  # only what was dealt, and all of it
     return replace(player, defence="random", attack="random", name=describe(tuned) + " (dealt)", tuned=tuned)
 
 
@@ -127,7 +129,7 @@ def adjust(values, target, fair, evidence, leads, health):
     def move(key, factor, why):
         low, high = LIMITS[key]
         value = min(high, max(low, values[key] * factor))
-        value = 10 * round(value / 10) if key == "castle_health" else round(value, 1 if key == "kill_gold" else 3)
+        value = round(value, 1 if key == "kill_gold" else 3)
         if value != values[key]:
             new[key] = value
             changes.append([NAMES[key], show(key, values[key]), show(key, value), why])
@@ -135,10 +137,10 @@ def adjust(values, target, fair, evidence, leads, health):
     minutes = statistics.median(r["result"]["ticks"] / 1200 for r in target)
     gap = math.log(TARGET_MINUTES / minutes)
     if abs(gap) > 0.1:
-        # Half of what the gap suggests, because 20 matches are a rough measurement; shared between four numbers.
-        each = math.exp(max(-LENGTH_STEP, min(LENGTH_STEP, 0.5 * gap)) / 3)
+        # Half of what the gap suggests, because 20 matches are a rough measurement; shared between three numbers.
+        each = math.exp(max(-LENGTH_STEP, min(LENGTH_STEP, 0.5 * gap)) / 2.25)
         why = f"typical match {minutes:.1f} min, target {TARGET_MINUTES}"
-        for key, factor in (("castle_health", each), ("tower_damage", each), ("mob_health", 1 / each), ("mob_damage", 1 / each)):
+        for key, factor in (("tower_damage", each), ("mob_health", 1 / each), ("mob_damage", 1 / each)):
             move(key, factor, why)
 
     for weapon, times in kill_times(target, values, health).items():

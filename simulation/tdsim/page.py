@@ -17,7 +17,7 @@ def write(folder, status, history=None, values=None, check=None, kills=None):
     summary, tables = report.analyse(folder)
     data = {"status": status, "time": time.strftime("%H:%M"), "summary": summary, "history": history or [],
             "numbers": values, "check": check, "kills": kills, "target": report.TARGET_MINUTES,
-            "tables": {k: {"header": h, "rows": [[pretty(str(c)) if i == 0 and k not in ("strategies", "maps") else c for i, c in enumerate(r)] for r in rows]}
+            "tables": {k: {"header": h, "rows": [[pretty(str(c)) if i == 0 and k not in ("strategies", "coach", "maps") else c for i, c in enumerate(r)] for r in rows]}
                        for k, (h, rows) in tables.items()}}
     text = TEMPLATE.replace("/*DATA*/null", json.dumps(data).replace("</", "<\\/")).replace("<!--STATUS-->", escape(status))
     (folder / "report.html").write_text(text, encoding="utf-8")
@@ -65,10 +65,13 @@ function table(parent,key,limit){
  // a win rate followed by its 95% range is drawn as a dot on a 0-100% line
  const ci=H.indexOf('95% range'),wr=ci-1,cols=H.map((_,i)=>i).filter(i=>i!==ci),box=el('div',undefined,'scroll'),t=el('table'),hr=el('tr');
  const num=v=>{const m=String(v).match(/^-?[\\d.]+/);return m?+m[0]:-1};let open=false,sorted=null;
- cols.forEach(i=>{const th=el('th');const b=el('button',esc(H[i])+(i===wr?' <span style="font-weight:400">(band: likely range)</span>':''));b.onclick=()=>{const text=rows.some(r=>num(r[i])<0&&r[i]!=='-');const dir=sorted===i?-1:1;sorted=dir===1?i:null;rows.sort((a,b)=>dir*(text?String(a[i]).localeCompare(b[i]):num(b[i])-num(a[i])));draw()};th.append(b);hr.append(th)});
+ cols.forEach(i=>{const th=el('th');const b=el('button',esc(H[i])+(i===wr?' <span style="font-weight:400">(band: likely range)</span>':''));b.onclick=()=>{const text=rows.some(r=>num(r[i])<0&&r[i]!=='-');const dir=sorted===i?-1:1;sorted=dir===1?i:null;const by=(a,b)=>dir*(text?String(a[i]).localeCompare(b[i]):num(b[i])-num(a[i])),teams=[];
+  // students (marked with an arrow) stay below their coach
+  rows.forEach(r=>String(r[0])[0]==='\\u21b3'?teams[teams.length-1].push(r):teams.push([r]));
+  rows.splice(0,rows.length,...teams.sort((a,b)=>by(a[0],b[0])).flatMap(([head,...s])=>[head,...s.sort(by)]));draw()};th.append(b);hr.append(th)});
  const head=el('thead'),body=el('tbody');head.append(hr);t.append(head,body);box.append(t);parent.append(box);let more;
  function draw(){body.replaceChildren(...rows.slice(0,open||!limit?undefined:limit).map(r=>{const tr=el('tr');cols.forEach(i=>{let v=esc(r[i]),c=i?'n':'';
-  if(i===wr&&ci>0){const [a,b]=r[ci].split('-').map(parseFloat),w=parseFloat(r[i]);v=`<span class="range" data-tip="${esc(r[0])}: ${r[i]}\\nLikely range: ${r[ci]}"><i style="left:${a}%;width:${b-a}%"></i><u></u><s style="left:${w}%"></s></span>${r[i]}`}
+  if(i===wr&&ci>0&&r[i]!=='-'){const [a,b]=r[ci].split('-').map(parseFloat),w=parseFloat(r[i]);v=`<span class="range" data-tip="${esc(r[0])}: ${r[i]}\\nLikely range: ${r[ci]}"><i style="left:${a}%;width:${b-a}%"></i><u></u><s style="left:${w}%"></s></span>${r[i]}`}
   if(H[i]==='Towers and mobs'||H[i]==='Why')c='wrap';tr.append(el('td',v,c))});return tr}));if(more)more.textContent=open?'Show fewer':`Show all ${rows.length}`}
  if(limit&&rows.length>limit){more=el('button','','more');more.onclick=()=>{open=!open;draw()};parent.append(more)}draw()}
 function histogram(s){const R=D.tables.match_length.rows,W=460,H=210,m=Math.max(...R.map(r=>r[1])),bw=(W-10)/R.length,y=v=>H-28-v/m*(H-60),x=D.target/5*bw+5;
@@ -87,9 +90,11 @@ histogram(section('How long matches last','All matches so far, in 5-minute steps
 if(D.history.length){const rows=D.history.slice().reverse().flatMap(r=>r.changes.map(c=>[r.round,...c]));const s=section('What the balancer changed','These changes were made on the test servers. Your game only changes if you run the apply command, and restore undoes that.');rows.length?table(s,{header:['Round','What','From','To','Why'],rows},12):s.append(el('p','Nothing yet.','note'))}
 const hint='The dot is the win rate and the pale band is where the true value probably lies. If the band crosses the middle line, it may just be luck. Click a column to sort.';
 if(D.numbers){const s=section('The numbers now','Compared with the numbers this run started from.');table(s,{header:['What','Started at','Now'],rows:D.numbers},12)}
-table(section('Best strategies',hint+' Ordered by the low end of the band, so a few lucky wins do not reach the top.'),'strategies',10);
+if(D.tables.strategies.rows.length)table(section('Best strategies',hint+' Ordered by the low end of the band, so a few lucky wins do not reach the top.'),'strategies',10);
+else section('Best strategies','This test gave every player random towers and mobs, so there are no fixed strategies to rank. The reports of the learning and coaching runs have them.');
+if(D.tables.coach&&D.tables.coach.rows.length)table(section('Coach and students','The coach is a local model. It designs a strategy for each student, and the student, a fast bot, plays it. Students are ordered from best to worst.'),'coach');
 const skew=' "Win rate when assigned at random" is the fair comparison, because chance decided who got it. Otherwise winners look better simply because they can afford more.';
-table(section('Towers',hint+skew),'towers');if(D.kills)table(section('Seconds for one player to kill a mob alone','With the numbers now, hitting without a break. T1 is the first tier and T5 the last.'),D.kills,17);
+table(section('Towers',hint+skew+' Bots choose their own towers, so popular and cheap ones are used far more. A name with a colon is an upgrade path, counted once a tower reaches it.'),'towers');if(D.kills)table(section('Seconds for one player to kill a mob alone','With the numbers now, hitting without a break. T1 is the first tier and T5 the last.'),D.kills,17);
 table(section('Mobs',hint+skew+' T1 to T5 are tiers.'),'mobs',18);
 [['spells','Spells'],['upgrades','Player upgrades'],['sides','Sides'],['maps','Maps']].forEach(([k,t])=>table(section(t),k));
 </script></body></html>

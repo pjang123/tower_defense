@@ -48,8 +48,7 @@ ACTIONS = {
     "queue": ("Buy mobs to send. They wait until you use send.", {"mob": TEXT, "tier": NUMBER, "count": NUMBER}),
     "send": ("Send the mobs you queued.", {}),
     "unlock": ("Unlock a mob tier with XP.", {"mob": TEXT, "tier": NUMBER}),
-    "buy": ("Buy the next level with XP. gold_gen (more gold per second) costs 100, 300, 600; "
-            "sword 80, 200, 450, 900; bow 150, 450.", {"name": {"type": "string", "enum": ["gold_gen", "sword", "bow"]}}),
+    "buy": ("Buy the next level with XP. gold_gen gives more gold per second. The menus show the costs.", {"name": {"type": "string", "enum": ["gold_gen", "sword", "bow"]}}),
     "spell": ("Cast with gold. On your lane: freeze 200, overcharge (faster towers) 250, damage_storm 300. "
               "On the enemy: slow_shield 150, haste_rush 200, tower_emp 250.",
               {"name": {"type": "string", "enum": ["freeze", "overcharge", "damage_storm", "slow_shield", "haste_rush", "tower_emp"]}}),
@@ -123,6 +122,28 @@ class Notebook:
             new.write_text(json.dumps(book, indent=1, ensure_ascii=False), encoding="utf-8")
             new.replace(self.file)
             return reply and reply["lessons"]
+
+    def write_lessons(self, lessons):
+        """Saves lessons that were already written, for a coach. Returns the lessons that count from now on."""
+        with self.one_at_a_time:
+            book = self.read()
+            if lessons:
+                book["earlier"].append(book["lessons"])
+                book["lessons"] = lessons
+            self.file.parent.mkdir(parents=True, exist_ok=True)
+            self.file.write_text(json.dumps(book, indent=1, ensure_ascii=False), encoding="utf-8")
+            return book["lessons"]
+
+
+def menu_lines(info):
+    """The shop menus, one line for each tower and mob tier."""
+    def tidy(text):
+        lines = [x.strip() for x in text.split("\n")]
+        return "; ".join(x for x in lines if x and "Click" not in x and not re.match(r"(Shift\+)?(Left|Right) ", x))
+    lines = ["TOWERS (name: menu text)"] + [f"{t}: {tidy(text)}" for t, text in info["tower_menu"].items()]
+    lines += ["", "MOBS (name: menu text for each tier)"]
+    lines += [f"{mob}: {tidy(text)}" for mob, tiers in info["mob_menu"].items() for text in tiers.values()]
+    return lines + ["", "XP COST of each next level"] + [f"{name}: {', '.join(map(str, costs))}" for name, costs in info["xp_costs"].items()]
 
 
 REFUSED = re.compile("cannot|Not enough|Invalid|cooldown|Slow down|already|Nothing|must")
@@ -246,12 +267,7 @@ class AIPlayer:
 
     def write_menus(self, info, plots):
         """The shop menus and the building plots. These stay the same all match."""
-        def tidy(text):
-            lines = [x.strip() for x in text.split("\n")]
-            return "; ".join(x for x in lines if x and "Click" not in x and not re.match(r"(Shift\+)?(Left|Right) ", x))
-        lines = ["TOWERS (name: menu text)"] + [f"{t}: {tidy(text)}" for t, text in info["tower_menu"].items()]
-        lines += ["", "MOBS (name: menu text for each tier)"]
-        lines += [f"{mob}: {tidy(text)}" for mob, tiers in info["mob_menu"].items() for text in tiers.values()]
+        lines = menu_lines(info)
         lines += ["", "PLOTS (the best spots along your lane; lane 0 is where mobs enter and 1 is your castle; "
                       "road is how many blocks of lane are within 8, 12 and 16 blocks; some towers need size 5)"]
         for name, p in self.real.items():
@@ -274,7 +290,7 @@ class PracticeBrain:
         free = [p for p in sorted(plots, key=plots.get, reverse=True) if p not in towers]
         actions = []
         level = situation["gold_gen_level"]
-        if level < 4 and situation["xp"] >= {1: 100, 2: 300, 3: 600}[level]:
+        if level < 4 and situation["xp"] >= [100, 300, 600][level - 1]:
             actions.append({"do": "buy", "name": "gold_gen"})
         while gold >= 100 and free and len(towers) + len(actions) < 12:
             actions.append({"do": "place", "plot": free.pop(0), "tower": "archer"})
@@ -318,7 +334,7 @@ class LocalBrain:
     def ask(self, menus, situation):
         return self.reply(RULES, situation, reply_format, menus)
 
-    def reply(self, rules, question, format, menus=""):
+    def reply(self, rules, question, format, menus="", longest=1500):
         shape = format(limits=True)
         # Small models follow the format better when they can also read it.
         rules += "\n\nReply in this JSON format:\n" + json.dumps(shape) + "\n\n" + menus
@@ -330,7 +346,7 @@ class LocalBrain:
                 "think": self.think,
                 "stream": False,
                 "keep_alive": "15m",  # stay loaded between questions
-                "options": {"num_ctx": self.MEMORY, "num_predict": 4000 if self.think else 1500},  # num_predict: longest reply, in tokens
+                "options": {"num_ctx": self.MEMORY, "num_predict": max(longest, 4000) if self.think else longest},  # num_predict: longest reply, in tokens
             })
             if answer["done_reason"] != "stop":
                 print("The model's reply was cut off this turn.")

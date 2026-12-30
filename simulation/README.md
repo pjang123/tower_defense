@@ -32,7 +32,7 @@ After every 50 matches it adjusts the game on the test servers:
 
 | What it sees | What it changes |
 |---|---|
-| Matches too short or long | Castle health, tower damage, mob health and mob damage, all together |
+| Matches too short or long | Tower damage, mob health and mob damage, all together. Never castle health: that is a fixed number |
 | A tower or mob wins clearly too often or too rarely | Its price, and its damage (tower) or health (mob) |
 | One player alone needs less than 8 or more than 20 seconds for a typical mob | Sword damage and bow damage, separately |
 | Being ahead on gold halfway decides too many or too few matches | Late passive income and gold for kills |
@@ -118,8 +118,22 @@ told, `ACTIONS` for what it can do, and `describe` for what it sees. Every quest
 `~/td-sim/ai-matches/`. Playing with Claude needs `python -m pip install anthropic` and an API sign-in:
 `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`
 
-Local models can also join the big runs as opponents: add `--ai gemma4:12b` to `balance` or `compare`. They are asked
+Local models can also join the big runs as opponents: add `--ai gemma4:12b` to `learn`, `balance` or `compare`.
+In `learn` they play 4 matches per generation (`--ai-matches`), which don't count towards the ranking. They are asked
 every 30 seconds of game time and take turns on the graphics card, so those matches are slower.
+
+#### The coach
+
+```
+python run.py coach --from <a learn run>/players.json
+```
+
+Here the local model doesn't play. It is the coach, "Coach Gemma": it designs strategies, and fast bots, "Gemma's
+student: Ice + Slime #7", play them. Before each round it sees the menus, how the best bots play, and how its earlier
+students did against each opponent, and writes down its lessons. All students and bots meet the same opponents, so their
+win rates can be compared. On the results page the coach stands right above its best students. The run ends with new
+matches that check whether the best student really beats the best normal bot (`coach.md`). Everything the coach was
+told and answered is in `coach-round*.json`; the loop is in `tdsim/coach.py`.
 
 #### Learning between matches
 
@@ -151,6 +165,28 @@ python run.py compare --from C:\Users\you\td-sim\results\<folder of a balance or
 ```
 
 Plays the same matchups on the original numbers and on each change listed in `CHANGES` in `tdsim/compare.py`.
+
+`--from` takes several folders of learn, coach or fair runs. With the folder of a fair run, it replays that run's matches
+that reached Armageddon. To test your own numbers instead, put them in a JSON file and add `--changes file.json`:
+
+```
+{"Pricier spiders": {"mob_price": {"spider": 1.5}}, "Slower income": {"income_cost": 3}}
+```
+
+All settings are explained at the top of `tdsim/values.py`. `learn`, `coach` and `fair` take one set of them with
+`--values file.json`, such as `{"income_cost": 3}`.
+
+### Is every tower and mob fair?
+
+```
+python run.py fair --from C:\Users\you\td-sim\results\<folder of a learn or coach run> --matches 300
+```
+
+Good players get three random towers and two random mobs, so luck decides who gets what. 40-60% is fine (`fair.md`).
+The same tower can easily differ by 15 points between two runs, so look at several before changing anything. If a run was
+stopped, repeat the command with `--resume <its folder>`.
+
+Each match needs about 1.5 GB of memory. If the computer runs out, use fewer with `--workers`.
 
 ## How bots counter each other
 

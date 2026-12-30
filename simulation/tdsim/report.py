@@ -6,7 +6,7 @@ import statistics
 from collections import defaultdict
 from pathlib import Path
 
-from .strategies import PARTS
+from .strategies import PARTS, PATHS, TOWERS
 
 TARGET_MINUTES = 20
 
@@ -101,7 +101,10 @@ def analyse(folder):
     games = []
     draws = timeouts = 0
 
+    team = {}  # student -> (coach, idea)
     for record, events in load(folder):
+        if record.get("kind") == "final check":
+            continue
         end = record["result"]
         length = end["ticks"] / 1200
         minutes.append(length)
@@ -142,6 +145,8 @@ def analyse(folder):
                 combos.add(name, won)
                 combo_minutes[name].append(length)
                 mine = record["choices"][i]
+                if strategy.get("coach"):
+                    team[name] = strategy["coach"], strategy["tuned"].get("idea", "")
                 plays[name] = ", ".join(mine["towers"]) + " / sends " + ", ".join(mine["mobs"])
             for kind, part in (("towers", "defence"), ("mobs", "attack")):
                 if strategy[part] == "random":
@@ -171,6 +176,9 @@ def analyse(folder):
         rows = []
         for name, games_used, rate_used, ci in used[kind].rows():
             rows.append([name, games_used, rate_used, ci, rate(unused[kind], name), *extra(name)])
+        if kind == "towers":  # show the ones nobody built too, or they seem to be forgotten
+            every = TOWERS + [f"{t}:{path}" for t, paths in PATHS.items() for path in paths]
+            rows += [[name, 0, "-", "-", "-", *extra(name)] for name in every if name not in everything[kind]]
         return rows
 
     def tower_extra(name):
@@ -187,6 +195,29 @@ def analyse(folder):
                 f"{1000 * m['damage'] / m['gold']:.1f}" if base and m["gold"] else "-",
                 rate(chosen["mobs"], name), chosen["mobs"].score.get(name, (0, 0))[1]]
 
+    def line(name):
+        row = next(r for r in combos.rows() if r[0] == name)
+        return [*row, f"{statistics.median(combo_minutes[name]):.1f}", plays[name]]
+
+    # A coach takes the place of its best student, with its students right below it.
+    ranking = sorted(combos.score, key=lambda name: -interval(*combos.score[name])[0])
+    strategies, students = [], []
+    for name in ranking:
+        if name not in team:
+            strategies.append(line(name))
+            continue
+        who = team[name][0]
+        mine = [s for s in ranking if s in team and team[s][0] == who]
+        if name != mine[0]:
+            continue
+        wins, n = (sum(combos.score[s][k] for s in mine) for k in (0, 1))
+        low, high = interval(wins, n)
+        best = "its student" if len(mine) == 1 else f"its {len(mine)} students" if len(mine) <= 3 else f"its {len(mine)} students, best 3 below"
+        total = [f"Coach {who} ({best})", n, pct(wins / n), f"{pct(low)}-{pct(high)}",
+                 f"{statistics.median(m for s in mine for m in combo_minutes[s]):.1f}", "Designs the strategies its students play"]
+        strategies += [total] + [["\u21b3 " + s, *line(s)[1:]] for s in mine[:3]]
+        students += [[f"Coach {who} (all its students)", *total[1:]]] + [["\u21b3 " + s, *line(s)[1:5], f"{team[s][1]} ({plays[s]})"] for s in mine]
+
     quart = statistics.quantiles(minutes, n=4) if len(minutes) > 1 else [minutes[0]] * 3
     on_target = sum(abs(m - TARGET_MINUTES) <= 5 for m in minutes) / len(minutes)
     bins = defaultdict(int)
@@ -196,8 +227,8 @@ def analyse(folder):
         "match_length": (["Minutes", "Matches", "Share"],
                          [[f"{b}-{b + 5}", bins[b], pct(bins[b] / len(minutes))] for b in range(0, max(bins) + 5, 5)]),
         "strategies": (["Strategy", "Matches", "Win rate", "95% range", "Median minutes", "Towers and mobs"],
-                       [[*r, f"{statistics.median(combo_minutes[r[0]]):.1f}", plays[r[0]]]
-                        for r in sorted(combos.rows(), key=lambda r: -interval(*combos.score[r[0]])[0])]),
+                       strategies),
+        "coach": (["Coach and students", "Matches", "Win rate", "95% range", "Median minutes", "Why"], students),
         **{k: ([k.capitalize(), "Matches", "Win rate", "95% range"], t.rows()) for k, t in parts.items()},
         "towers": (["Tower", "Used in", "Win rate used", "95% range", "Win rate not used", "Placed",
                     "Wins per 100 placed", "Upgrades", "Gold spent", "Win rate when assigned at random", "Assigned"],
@@ -232,6 +263,8 @@ def analyse(folder):
 """
     report += section("Match length", "match_length")
     report += section("Strategy ranking", "strategies", "Named strategies only. Ordered by the low end of the 95% range, so a few lucky wins don't reach the top.", 25)
+    if students:
+        report += section("Coach and students", "coach")
     report += section("Defence", "defence") + section("Attack", "attack") + section("Economy", "economy") + section("Weapon", "weapon") + section("Selling towers", "selling")
     report += section("Towers", "towers", "\"Win rate used\" is skewed: whoever is winning can afford more towers. \"Win rate when assigned at random\" is the fairer measure, because chance decided who got the tower.")
     report += section("Mobs", "mobs", "Same caution as for towers. T1 to T5 are the tiers.")

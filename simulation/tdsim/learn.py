@@ -4,10 +4,11 @@ import random
 import statistics
 from dataclasses import replace
 
-from . import page
+from . import page, values
+from .ai_player import LocalBrain
 from .pool import Pool
 from .report import interval, pct, table
-from .strategies import AIMS, HOLDERS, MOBS, PATHS, SELLING, TOWERS, WEAPONS, Names, ScriptedPlayer, Strategy, random_strategy
+from .strategies import AIMS, HOLDERS, MOBS, PATHS, SELLING, TOWERS, WEAPONS, Names, ScriptedPlayer, Strategy, ai_strategy, random_strategy
 
 # The numbers learning may change, and how far.
 LIMITS = {"share": (0.1, 0.95), "save": (5, 150), "early_defence": (0, 240), "upgrades": (0.1, 1),
@@ -93,6 +94,26 @@ def learn(args, folder, maps):
     def play(pairings, name):
         return pool.play(pairings, folder / name)
 
+    def with_ai(pairings, players, name):
+        """Plays the pairings, plus matches of some players against the local model. Returns both sets of records.
+
+        The model's matches don't count towards the ranking, because only some players meet it.
+        """
+        count = min(args.ai_matches, len(players)) if args.ai else 0
+        try:
+            if count:
+                LocalBrain(args.ai)
+        except (OSError, RuntimeError) as e:
+            print(f"This generation plays without the local model: {e}", flush=True)
+            count = 0
+        jobs, places, gap = list(pairings), [], len(pairings) // max(count, 1) + 1
+        for i, player in enumerate(random.Random(f"{args.seed} {name}").sample(players, count)):
+            sides = (ai_strategy(args.ai), player) if i % 2 == 0 else (player, ai_strategy(args.ai))
+            places.append(i * gap)  # spread out, because they share one graphics card
+            jobs.insert(places[-1], (maps[i // 2 % len(maps)], *sides))
+        records = play(jobs, name)
+        return [r for i, r in enumerate(records) if i not in places], [records[i] for i in places]
+
     def both_sides(players, opponents):
         """Every player against every opponent on both sides. Returns pairings; use points() on the records."""
         return [(maps[(i + side) % len(maps)], *((p, o) if side == 0 else (o, p)))
@@ -112,14 +133,18 @@ def learn(args, folder, maps):
         population = [as_player(random_strategy(rng), names) for _ in range(args.population)]
     champions, rows = [], []
     try:
-        pool.start()
+        source = folder / "starting-numbers"
+        values.copy_originals(source)
+        numbers = values.now(args.values)
+        (folder / "values.json").write_text(json.dumps(numbers, indent=1), encoding="utf-8")
+        pool.start(values.tweak(numbers, source))
         for generation in range(1, args.generations + 1):
             # One beginner, then earlier champions, so players can't get by on beating only their own kind.
             opponents = [random_strategy(rng)]
             opponents += rng.sample(champions, min(len(champions), args.opponents - 1))
             opponents += [random_strategy(rng) for _ in range(args.opponents - len(opponents))]
             each = 2 * len(opponents)
-            records = play(both_sides(population, opponents), f"gen{generation:02d}")
+            records, ai_records = with_ai(both_sides(population, opponents), population, f"gen{generation:02d}")
             won = points(records)
             total = {p.name: sum(won[i * each:(i + 1) * each]) for i, p in enumerate(population)}
             rng.shuffle(population)  # so that ties are broken by chance
@@ -133,6 +158,8 @@ def learn(args, folder, maps):
                          pct(sum(points(measure)) / len(measure)), f"{median_minutes(records):.1f}"])
             print(f"Generation {generation}: best {best.name}, beats fixed beginners {rows[-1][3]}, "
                   f"median match {rows[-1][4]} min", flush=True)
+            if ai_records:
+                print(f"  {args.ai} won {sum(points(ai_records)):g} of {len(ai_records)} matches", flush=True)
             page.write(folder, f"Learning: generation {generation} of {args.generations} done. Balancing has not started")
             population = survivors + [child(*rng.sample(survivors, 2), names, rng)
                                       for _ in range(args.population - len(survivors))]

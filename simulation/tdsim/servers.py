@@ -2,12 +2,14 @@
 
 Nothing here touches the real server: it is only copied from. The copies live in WORK_DIR.
 """
+import itertools
 import json
 import os
 import re
 import shutil
 import socket
 import subprocess
+import threading
 from pathlib import Path
 
 SIM_DIR = Path(__file__).resolve().parent.parent
@@ -85,6 +87,22 @@ def prepare(count, tweak=None, name="server"):
     return servers
 
 
+_ports = itertools.cycle(range(30000, 40000))  # Windows hands out ports above 49152 itself, so no one else takes these
+_port_lock = threading.Lock()
+
+
+def free_port():
+    """Never the same one twice in a row: servers that start together used to pick the same port now and then."""
+    with _port_lock:
+        for port in _ports:
+            with socket.socket() as s:
+                try:
+                    s.bind(("127.0.0.1", port))
+                    return port
+                except OSError:
+                    continue
+
+
 class Server:
     """One running game server, playing one match at a time."""
 
@@ -94,9 +112,7 @@ class Server:
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
         listener.settimeout(120)
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            game_port = s.getsockname()[1]
+        game_port = free_port()
         self.console = open(directory / "console.txt", "w", encoding="utf-8")
         self.process = subprocess.Popen(
             [_java("java"), "-Xms1G", "-Xmx2G", "-XX:+UseParallelGC", "-XX:ParallelGCThreads=2",

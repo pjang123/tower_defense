@@ -22,7 +22,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from tdsim import ai_player, balance, compare, lab, learn, page, report, servers, values
+from tdsim import ai_player, balance, coach, compare, fair, lab, learn, page, report, servers, values
 from tdsim.pool import Pool
 from tdsim.strategies import PARTS, ScriptedPlayer, Strategy, random_strategy
 
@@ -161,6 +161,28 @@ def main():
     c.add_argument("--seed", type=int, default=1)
     c.add_argument("--from", dest="source", type=Path, help="continue from the players.json of an earlier learn run")
     c.add_argument("--include", nargs="*", default=[], metavar="TOWER", help="with --from: add players built around these towers")
+    c.add_argument("--ai", default="", metavar="MODEL", help="add matches against a local model, such as gemma4:12b; slower")
+    c.add_argument("--ai-matches", type=int, default=4, help="how many of those in every generation")
+    c.add_argument("--values", type=Path, help="JSON file with changes to the numbers to play with, on top of the current ones")
+    c = commands.add_parser("fair")
+    c.add_argument("--from", dest="source", required=True, type=Path, nargs="+", help="folders of learn and coach runs; their players are used")
+    c.add_argument("--matches", type=int, default=300)
+    c.add_argument("--workers", type=int, default=0)
+    c.add_argument("--max-match-minutes", type=float, default=38)
+    c.add_argument("--seed", type=int, default=1)
+    c.add_argument("--values", type=Path, help="JSON file with changes to the numbers to play with, on top of the current ones")
+    c.add_argument("--resume", type=Path, metavar="FOLDER", help="finish a run that was stopped; give the same options as then")
+    c = commands.add_parser("coach")
+    c.add_argument("--from", dest="source", required=True, type=Path, help="players.json of a learn run: the bots to study and to beat")
+    c.add_argument("--ai", default="gemma4:12b", metavar="MODEL", help="the local model that coaches")
+    c.add_argument("--think", action="store_true", help="let it think before answering: slower, often better")
+    c.add_argument("--rounds", type=int, default=6)
+    c.add_argument("--students", type=int, default=3, help="new students per round")
+    c.add_argument("--check", type=int, default=20, help="matches in each of the three final checks")
+    c.add_argument("--values", type=Path, help="JSON file with changes to the numbers to play with, on top of the current ones")
+    c.add_argument("--workers", type=int, default=0)
+    c.add_argument("--max-match-minutes", type=float, default=38)
+    c.add_argument("--seed", type=int, default=1)
     c = commands.add_parser("balance")
     c.add_argument("--rounds", type=int, default=10, help="rounds of 50 matches")
     c.add_argument("--players", type=int, default=24)
@@ -172,11 +194,13 @@ def main():
     c.add_argument("--max-match-minutes", type=float, default=38)
     c.add_argument("--seed", type=int, default=1)
     c = commands.add_parser("compare")
-    c.add_argument("--from", dest="source", required=True, type=Path, help="the folder of a balance or learn run; its players are used")
+    c.add_argument("--from", dest="source", required=True, type=Path, nargs="+", help="folders of learn and coach runs, or of one balance run; their players are used")
     c.add_argument("--matches", type=int, default=48, help="matches for each set of numbers")
     c.add_argument("--ai", default="", metavar="MODEL", help="add matches with a local model, such as gemma4:12b")
     c.add_argument("--ai-matches", type=int, default=8, help="how many of those, for each set of numbers")
     c.add_argument("--only", nargs="*", help="names of the changes to test; all if left out")
+    c.add_argument("--changes", type=Path, help='your own changes in a JSON file, such as {"Strong towers": {"tower_damage": 1.5}}; '
+                                                "they come on top of the current numbers")
     c.add_argument("--workers", type=int, default=0)
     c.add_argument("--max-match-minutes", type=float, default=38)
     c.add_argument("--seed", type=int, default=1)
@@ -225,6 +249,10 @@ def main():
     if args.command == "learn":
         folder = servers.WORK_DIR / "results" / time.strftime("%Y%m%d-%H%M%S-learn")
         return learn.learn(args, folder, MAPS)
+    if args.command == "fair":
+        return fair.fair(args, args.resume or servers.WORK_DIR / "results" / time.strftime("%Y%m%d-%H%M%S-fair"), MAPS)
+    if args.command == "coach":
+        return coach.coach(args, servers.WORK_DIR / "results" / time.strftime("%Y%m%d-%H%M%S-coach"), MAPS)
     if args.command == "balance":
         return balance.balance(args, servers.WORK_DIR / "results" / time.strftime("%Y%m%d-%H%M%S-balance"), MAPS)
     if args.command == "towers":

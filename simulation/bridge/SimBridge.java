@@ -251,6 +251,16 @@ public final class SimBridge extends JavaPlugin implements Listener {
             mobs.add(chain, tiers);
         }
         start.add("mob_menu", mobs);
+        // What the upgrades menu asks for each next level.
+        JsonObject costs = new JsonObject();
+        for (String[] item : new String[][]{{"gold_gen", "gold-gen", "4"}, {"sword", "sword", "5"}, {"bow", "bow", "3"}}) {
+            JsonArray levels = new JsonArray();
+            for (int level = 2; level <= Integer.parseInt(item[2]); level++) {
+                levels.add(td.getConfig().getInt("upgrades." + item[1] + ".upgrade-costs.level" + level));
+            }
+            costs.add(item[0], levels);
+        }
+        start.add("xp_costs", costs);
         viewer.closeInventory();
         viewers().forEach(this::spectate);
         ask(start);

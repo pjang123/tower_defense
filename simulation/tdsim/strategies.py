@@ -84,6 +84,7 @@ class Strategy:
     name: str = ""      # set for learned players
     tuned: dict | None = None  # learned players: their own mix, mobs and plan instead of the tables
     ai: str = ""        # a local model such as "gemma4:12b" that makes the decisions instead of the rules
+    coach: str = ""     # who designed this bot, such as "Gemma"; see coach.py
 
     def label(self):
         if self.name:
@@ -114,9 +115,14 @@ class Names:
         return f"{start}{describe(tuned)} #{self.last}"
 
 
+def coach_name(model):
+    """ "gemma4:12b" -> "Gemma"."""
+    return re.match(r"[A-Za-z]*", model)[0].capitalize() or model
+
+
 def ai_strategy(model):
     """A player run by a local model through Ollama; see ai_player.py. It chooses its own towers, mobs and weapon."""
-    return Strategy("learned", "learned", "learned", "sword", name=model, ai=model)
+    return Strategy("learned", "learned", "learned", "sword", name=f"{coach_name(model)} (plays itself)", ai=model)
 
 
 def random_strategy(rng, surprise=0.5):
@@ -175,12 +181,14 @@ class ScriptedPlayer:
     def start(self, info, index):
         self.plots = info["plots"][index]
         self.full_health = info["castle_health"]
+        self.waves_sent = 0
         self.price, self.range = {}, {}
         for tower, text in info["tower_menu"].items():
             self.price[tower] = number(r"Cost: (\d+)", text)
             self.range[tower] = number(r"(?:Range|Boost Radius): ([\d.]+)", text, 10)
         self.mob_menu = info["mob_menu"]
         self.menus = {}
+        self.xp_costs = info["xp_costs"]  # what the upgrades menu asks for each next level
         self.tower_text = info["tower_menu"]
         # Towers whose menu shows damage: the others only slow, boost or earn.
         self.damage = {t: number(r"Damage: ([\d.]+)", text, 0) for t, text in self.tower_text.items()}
@@ -248,19 +256,18 @@ class ScriptedPlayer:
         xp = view["xp"]
         for goal in self.plan["xp"]:
             if goal == "gold_gen" and view["gold_gen_level"] < 4:
-                cost = {1: 100, 2: 300, 3: 600}[view["gold_gen_level"]]  # shown in the upgrades menu
-                if xp >= cost:
+                if xp >= self.xp_costs["gold_gen"][view["gold_gen_level"] - 1]:
                     actions.append({"do": "buy", "name": "gold_gen"})
                 return
             if goal == "weapon":
                 level = view[self.strategy.weapon + "_level"]
-                costs = {"sword": {1: 80, 2: 200, 3: 450, 4: 900}, "bow": {1: 150, 2: 450}}[self.strategy.weapon]
-                if level in costs:
-                    if xp >= costs[level]:
+                costs = self.xp_costs[self.strategy.weapon]
+                if level <= len(costs):
+                    if xp >= costs[level - 1]:
                         actions.append({"do": "buy", "name": self.strategy.weapon})
                     return
             if goal == "tiers":
-                aim = self.counter_to_unlock(view)
+                aim = None if self.plan.get("in_turn") else self.counter_to_unlock(view)  # it only sends what it was given
                 if aim:
                     mob, tier = aim
                     if xp >= number(r"Unlock Cost: (\d+)", self.mob_menu[mob][str(tier)], 1e9):
@@ -535,7 +542,9 @@ class ScriptedPlayer:
         if self.attack_gold < wave:
             return
         options = []
-        for mob in self.mob_menu:
+        # In tests that compare mobs, each one it was given gets its turn, even if another is better value.
+        turn = self.mobs[self.waves_sent % len(self.mobs)] if self.plan.get("in_turn") and not opening else None
+        for mob in [turn] if turn else self.mob_menu:
             for tier in range(1, view["mob_tiers_unlocked"][mob] + 1):
                 text = self.mob_menu[mob].get(str(tier))
                 cost = number(r"\nCost: (\d+)", text)
@@ -549,6 +558,7 @@ class ScriptedPlayer:
             # Still saving for the mobs this strategy wants.
             return
         _, mob, tier, cost = max(options)
+        self.waves_sent += bool(turn)
         count = min(30, int(self.attack_gold // cost))
         if not opening and self.is_counter(self.mob_menu[mob][str(tier)]):
             self.counters[f"sent {mob} {tier}"] += count

@@ -29,9 +29,12 @@ def make_player(strategy):
     return AIPlayer(LocalBrain(strategy.ai), every=30, quiet=True, notebook=Notebook(strategy.ai)) if strategy.ai else ScriptedPlayer(strategy)
 
 
-def play_match(server, map_id, strategies, watcher=None, ai_learns=True):
+def play_match(server, map_id, strategies, watcher=None, ai_learns=True, menus=None):
     players = [make_player(s) for s in strategies]
     result, log = server.play(map_id, players, watcher=watcher)
+    for player in players:
+        if menus is not None and isinstance(player, ScriptedPlayer):
+            menus.update(tower_menu=player.tower_text, mob_menu=player.mob_menu, xp_costs=player.xp_costs)
     if ai_learns:
         for i, player in enumerate(players):
             if isinstance(player, AIPlayer):
@@ -51,6 +54,7 @@ class Pool:
         self.max_minutes = max_match_minutes
         self.ai_learns = True  # whether AI players update their notebooks after a match
         self.running = []
+        self.menus = {}  # the shop menus, as seen in the last match
 
     def start(self, tweak=None):
         """(Re)starts all servers. `tweak(server_dir)` changes their game files first."""
@@ -68,25 +72,32 @@ class Pool:
             server.kill()
         self.running = []
 
-    def play(self, pairings, folder, minutes=None, **extra):
+    def play(self, pairings, folder, minutes=None, resume=False, **extra):
         """Plays (map, player, player) matches and returns their records in order.
 
         Each is saved in `folder` with the `extra` fields. With `minutes`, no new match starts after that time.
+        With `resume`, the folder holds part of these same matches, and only the missing ones are played.
         """
         folder.mkdir(parents=True, exist_ok=True)
-        first = len(list(folder.glob("match_*.json"))) + 1
+        first = 1 if resume else len(list(folder.glob("match_*.json"))) + 1
         deadline = time.time() + minutes * 60 if minutes else None
 
         def one(job):
             n, (map_id, a, b) = job
+            file = folder / f"match_{n:05d}.json"
+            if resume and file.exists():
+                try:
+                    return json.loads(file.read_text(encoding="utf-8"))
+                except ValueError:
+                    pass  # stopped while it was being written: play it again
             if deadline and time.time() > deadline:
                 return None
             slot, server = self.ready.get()
             try:
-                record = {**play_match(server, map_id, [a, b], self.live.watcher(slot, map_id, [a, b]), self.ai_learns), **extra}
+                record = {**play_match(server, map_id, [a, b], self.live.watcher(slot, map_id, [a, b]), self.ai_learns, self.menus), **extra}
             finally:
                 self.ready.put((slot, server))
-            (folder / f"match_{n:05d}.json").write_text(json.dumps(record), encoding="utf-8")
+            file.write_text(json.dumps(record), encoding="utf-8")
             return record
 
         with ThreadPoolExecutor(self.workers) as threads:
