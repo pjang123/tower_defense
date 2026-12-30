@@ -2809,7 +2809,7 @@ public class TowerManager {
             int gold = gamblingPrize(middle, gamblingStat(tower, "gambling_spread", 0.35), jackpot,
                     (int) gamblingStat(tower, "gambling_jackpot_one_in", 10_000), rng);
             if (gold == BLACKOUT) {
-                teamBlackout(tower, player, loc);
+                blackout(player, loc);
                 return;
             }
             awardBarrelGold(player, gold, loc, true);
@@ -2880,27 +2880,18 @@ public class TowerManager {
         return (int) Math.max(1, Math.round(middle * (1 + spread * rng.nextGaussian())));
     }
 
-    /** No gold: every tower of the player's team is sold. The jackpot's evil twin. */
+    /** No gold: all the player's own towers are sold. The jackpot's evil twin. */
     private static final int BLACKOUT = 0;
 
-    /** Sells all the team's towers, withered ones too. Each owner gets the usual refund for their own. */
-    private void teamBlackout(Tower source, org.bukkit.entity.Player player, Location loc) {
-        Match match = plugin.getGameManager().getPlayerMatch(player.getUniqueId());
-        if (match == null) return;
-        String arena = plugin.getPlotConfigManager().getPlotArena(source.getPlotId());
-        Map<java.util.UUID, Integer> refunds = new HashMap<>();
+    /** Sells all the player's own towers, withered ones too, for the usual refund. Teammates keep theirs. */
+    private void blackout(org.bukkit.entity.Player player, Location loc) {
+        int refund = 0;
         for (Tower t : new java.util.ArrayList<>(placedTowers.values())) {
-            if (!arena.equals(plugin.getPlotConfigManager().getPlotArena(t.getPlotId()))) continue;
-            org.bukkit.entity.Player owner = t.getOwnerId() == null ? null : org.bukkit.Bukkit.getPlayer(t.getOwnerId());
-            if (owner == null) owner = player;
-            refunds.merge(owner.getUniqueId(), sellTower(owner, t), Integer::sum);
+            if (player.getUniqueId().equals(t.getOwnerId())) refund += sellTower(player, t);
         }
-        for (org.bukkit.entity.Player mate : plugin.getGameManager().getTeam(match, arena)) {
-            gamblingEventFeedback(mate, loc, ChatColor.DARK_RED, "BLACKOUT!",
-                    "All your team's towers were sold!", Sound.ENTITY_WITHER_SPAWN, false);
-            mate.sendMessage(ChatColor.RED + player.getName() + "'s gamble went terribly wrong: all your team's towers were sold! You got "
-                    + refunds.getOrDefault(mate.getUniqueId(), 0) + " Gold back for yours.");
-        }
+        gamblingEventFeedback(player, loc, ChatColor.DARK_RED, "BLACKOUT!",
+                "All your towers were sold!", Sound.ENTITY_WITHER_SPAWN, false);
+        player.sendMessage(ChatColor.RED + "Your gamble went terribly wrong: all your towers were sold! You got " + refund + " Gold back.");
     }
 
     private double gamblingStat(Tower tower, String key, double fallback) {

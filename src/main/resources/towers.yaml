@@ -443,8 +443,8 @@ beehive:
 #                  (see TowerManager.applyGamblingOutcome). The payout is a bell curve around
 #                  gambling_middle; gambling_spread is its width (0.35 = two out of three prizes
 #                  within 35% of the middle). One gold prize in gambling_jackpot_one_in is
-#                  gambling_jackpot instead, and one in as many sells all towers of the
-#                  player's team, for the usual refund (0 = neither ever happens).
+#                  gambling_jackpot instead, and one in as many sells all of the
+#                  player's own towers, for the usual refund (0 = neither ever happens).
 # Per-level extras: cooldown = barrel spawn interval (ticks), gold_per_barrel, despawn_ticks
 # (0 = never), max_barrels (concurrent cap), auto_collect / auto_collect_ticks, gambling.
 gold:
