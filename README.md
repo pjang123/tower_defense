@@ -139,18 +139,20 @@ There are 18 kinds of mob, each with 5 tiers. Higher tiers have more health, hit
 
 | Mob | Special ability |
 |---|---|
-| Zombie, Skeleton, Silverfish, Zombie Pigman | None: the bread and butter of every wave |
-| Spider | Invisible at high tiers |
+| Zombie, Skeleton | None: the bread and butter of every wave (Skeletons are immune to fire from tier 4) |
+| Zombie Pigman | Immune to fire |
+| Silverfish | Immune to Archer, Poison and Ice Towers |
+| Spider | Immune to poison. Invisible from tier 4: only Fire Towers can target it |
 | Creeper | Explodes at the castle: one hard hit of 30, 45, 60, 90 or 120 damage by tier. Regenerates health from tier 2. At tier 5 it spawns charged, and its death blast knocks out nearby towers |
 | Blaze | Flies; immune to fire |
 | Witch | Heals the mobs around it, except other Witches, every 30 seconds: 5, 10, 20, 35 or 50 health at tiers 1 to 5 |
-| Slime | Splits into smaller slimes when it dies (more splits at higher tiers) |
+| Slime | Shrinks and keeps going twice before it dies: first with half, then with a quarter of its health |
 | Giant | Summons zombies and regenerates |
 | Warden | Siege commander: speeds up and armours every mob near it |
 | Ravager | A heavily armoured siege beast that can't be slowed or frozen |
-| Hoglin | Charges hard and shrugs off knockback; fire resistant at tier 5 |
-| Enderman | Teleports to dodge attacks |
-| Endermite | Comes in swarms |
+| Hoglin | None, but it is strong; immune to fire at tier 5 |
+| Enderman | Has a 30% chance to dodge each attack |
+| Endermite | Immune to Chorus Towers |
 | Breeze | Flies fast and deflects all shots from Archer and Turret Towers, and from bows. Everything else hurts it |
 | Evoker | Surrounded by a shield ring that soaks up damage; break the shield before you can hurt it |
 | Vex | Flies, and splits in two when it's slowed, stunned or teleported |
@@ -254,6 +256,23 @@ From there, it's a race to see whose castle falls first. Single player has no Ar
 | `/td status` | Show the current game state |
 
 Server admins (`towerdefense.admin`, given to ops by default) also have commands to start or force-start matches, give gold or EXP for testing, trigger Armageddon early, and set up maps (plots, mob paths and arenas, with the setup wand from `/td wand`).
+
+### Practice bots
+
+To try something without another person, an admin can add two beginner opponents to the lobby:
+
+| Command | What it does |
+|---|---|
+| `/td addbot` | Add both bots, or only one with `/td addbot builder` or `/td addbot rusher` |
+| `/td removebot` | Remove both bots, or only the one you name |
+
+**BotBuilder** spends most of its gold on towers, **BotRusher** on mobs. They pay the same prices as everyone else.
+
+- Join the Blitz or Standard queue and they join it too, without making you wait longer. If you leave or switch queues, they follow.
+- They play on one team against you if the numbers allow it. You can still choose your own team during the vote.
+- They accept a duel (`/td challenge BotRusher`), and vote for Armageddon only after a person has.
+- After the match they go back to the lobby and wait for you. A match with only bots left is ended.
+- They don't play Single Player, cast no spells, and don't work with a separate server for each match.
 
 ## Match logs
 

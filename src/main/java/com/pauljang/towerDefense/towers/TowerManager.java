@@ -2637,7 +2637,7 @@ public class TowerManager {
             gui.setItem(22, createGUIItem(
                 Material.ANVIL,
                 ChatColor.GOLD + "Choose Upgrade Path",
-                ChatColor.GRAY + "This tower branches into two paths at Level 2.",
+                ChatColor.GRAY + "This tower branches into " + getPathNamesInOrder(tower.getType()).size() + " paths at Level 2.",
                 "",
                 ChatColor.GREEN + "Click to pick a path and upgrade!"
             ));
@@ -2675,6 +2675,11 @@ public class TowerManager {
                 }
                 if (tower.getType() == TowerType.ICE) {
                     lore.add(ChatColor.GRAY + " - Freeze Radius: " + ChatColor.YELLOW + freezeRadius(tower.getLevel()) + ChatColor.GREEN + " -> " + freezeRadius(nextLvl));
+                }
+                String newAbility = newAbility(tower.getType(), nextLvl);
+                if (newAbility != null) {
+                    lore.add("");
+                    lore.add(ChatColor.GREEN + "New: " + newAbility);
                 }
                 gui.setItem(22, createGUIItem(
                     Material.ANVIL,
@@ -3318,7 +3323,7 @@ public class TowerManager {
             ChatColor.GRAY + "Damage: " + ChatColor.YELLOW + prismarineDamage + " HP",
             ChatColor.GRAY + "Attack Speed: " + ChatColor.YELLOW + prismarineSpeed + "s",
             "",
-            ChatColor.GRAY + "Applies Slowness to all mobs in radius."
+            ChatColor.GRAY + "Slows all mobs in radius."
         ));
 
         // Slot 13: Chorus Tower
@@ -3334,8 +3339,7 @@ public class TowerManager {
             ChatColor.GRAY + "Damage: " + ChatColor.YELLOW + chorusDamage + " HP",
             ChatColor.GRAY + "Teleport Cooldown: " + ChatColor.YELLOW + chorusSpeed + "s",
             "",
-            ChatColor.GRAY + "Teleports the leading mobs backwards on the path.",
-            ChatColor.GRAY + "Mobs at once: T1: " + chorusCount(1) + ", T2: " + chorusCount(2) + ", T3: " + chorusCount(3)
+            ChatColor.GRAY + "Teleports mobs back along the path."
         ));
 
         // Slot 14: Redstone Tower
@@ -3347,7 +3351,7 @@ public class TowerManager {
             ChatColor.GRAY + "Base Cost: " + ChatColor.YELLOW + redstoneCost + " Gold",
             ChatColor.GRAY + "Boost Radius: " + ChatColor.YELLOW + redstoneRange + " blocks",
             "",
-            ChatColor.GRAY + "Passive: Boosts attack speed of nearby towers."
+            ChatColor.GRAY + "Boosts the attack speed of nearby towers."
         ));
 
         // Slot 15: Poison Tower
@@ -3363,7 +3367,7 @@ public class TowerManager {
             ChatColor.GRAY + "Damage: " + ChatColor.YELLOW + poisonDamage + " HP",
             ChatColor.GRAY + "Attack Speed: " + ChatColor.YELLOW + poisonSpeed + "s",
             "",
-            ChatColor.GRAY + "Poisons all mobs in radius (spiders immune)."
+            ChatColor.GRAY + "Poisons all mobs in radius."
         ));
 
         // Slot 16: Ice Tower
@@ -3379,8 +3383,7 @@ public class TowerManager {
             ChatColor.GRAY + "Damage: " + ChatColor.YELLOW + iceDamage + " HP",
             ChatColor.GRAY + "Attack Speed: " + ChatColor.YELLOW + iceSpeed + "s",
             "",
-            ChatColor.GRAY + "Freezes all mobs in radius, and those within " + freezeRadius(1) + " blocks",
-            ChatColor.GRAY + "of the first one. T2: " + freezeRadius(2) + ". T3: " + freezeRadius(3) + "."
+            ChatColor.GRAY + "Freezes all mobs in radius."
         ));
 
         // Slot 28: Golem Tower
@@ -3396,8 +3399,7 @@ public class TowerManager {
             ChatColor.GRAY + "Damage: " + ChatColor.YELLOW + golemDamage + " HP",
             ChatColor.GRAY + "Attack Speed: " + ChatColor.YELLOW + golemSpeed + "s",
             "",
-            ChatColor.GRAY + "Spawns a Copper Golem (T1) / Iron Golem (T2)",
-            ChatColor.GRAY + "that attacks single targets. Iron Golem knocks up."
+            ChatColor.GRAY + "Sends out a golem that fights single targets."
         ));
 
         // Slot 29: Happy Ghast Tower
@@ -3410,11 +3412,10 @@ public class TowerManager {
             ChatColor.LIGHT_PURPLE + "" + ChatColor.BOLD + "Happy Ghast Tower",
             ChatColor.GRAY + "Base Cost: " + ChatColor.YELLOW + happyCost + " Gold",
             ChatColor.GRAY + "Range: " + ChatColor.YELLOW + happyRange + " blocks",
-            ChatColor.GRAY + "Damage: " + ChatColor.YELLOW + happyDamage + " HP (AoE)",
+            ChatColor.GRAY + "Damage: " + ChatColor.YELLOW + happyDamage + " HP",
             ChatColor.GRAY + "Attack Speed: " + ChatColor.YELLOW + happySpeed + "s",
             "",
-            ChatColor.GRAY + "Rideable ghast. Shoots fireballs that deal AoE damage.",
-            ChatColor.GRAY + "Has 3 tiers. Autopilot mode when unridden."
+            ChatColor.GRAY + "Rideable ghast that shoots explosive fireballs."
         ));
 
         // --- Dripstone Tower ---
@@ -3430,9 +3431,7 @@ public class TowerManager {
             ChatColor.GRAY + "Damage: " + ChatColor.YELLOW + dripDamage + " HP",
             ChatColor.GRAY + "Attack Speed: " + ChatColor.YELLOW + dripSpeed + "s",
             "",
-            ChatColor.GRAY + "Heavy spike strikes. Has 3 tiers.",
-            ChatColor.GRAY + "T2: " + spikeCount(2) + " spikes at once. T3: " + spikeCount(3) + " spikes.",
-            ChatColor.GRAY + "T2+: hazard tiles (+15% dmg taken)."
+            ChatColor.GRAY + "Drops heavy spikes on single targets."
         ));
 
         // --- Thunder Tower ---
@@ -3448,8 +3447,7 @@ public class TowerManager {
             ChatColor.GRAY + "Damage: " + ChatColor.YELLOW + thunderDamage + " HP",
             ChatColor.GRAY + "Attack Speed: " + ChatColor.YELLOW + thunderSpeed + "s",
             "",
-            ChatColor.GRAY + "Lightning strikes. Has 4 tiers.",
-            ChatColor.GRAY + "T2+: chain lightning. T4: global strike."
+            ChatColor.GRAY + "Strikes all mobs in radius with lightning."
         ));
 
         // --- Turret (Base Level 1; branches at Level 2) ---
@@ -3465,8 +3463,7 @@ public class TowerManager {
             ChatColor.GRAY + "Damage: " + ChatColor.YELLOW + turretDamage + " HP",
             ChatColor.GRAY + "Attack Speed: " + ChatColor.YELLOW + turretSpeed + "s",
             "",
-            ChatColor.GRAY + "Shoots rapid single arrows.",
-            ChatColor.GREEN + "Upgrades into Gatling or Scatter paths at Level 2."
+            ChatColor.GRAY + "Shoots a rapid stream of arrows at single targets."
         ));
 
         // --- Bombardier (Base Level 1; branches at Level 2) ---
@@ -3482,8 +3479,7 @@ public class TowerManager {
             ChatColor.GRAY + "Damage: " + ChatColor.YELLOW + bombDamage + " HP",
             ChatColor.GRAY + "Attack Speed: " + ChatColor.YELLOW + bombSpeed + "s",
             "",
-            ChatColor.GRAY + "Throws explosive bombs.",
-            ChatColor.GREEN + "Upgrades into Bigger Bombs or Landmines at Level 2."
+            ChatColor.GRAY + "Throws explosive bombs at groups of mobs."
         ));
 
         // --- Beehive (Base Level 1; branches at Level 2) ---
@@ -3499,8 +3495,7 @@ public class TowerManager {
             ChatColor.GRAY + "Damage: " + ChatColor.YELLOW + beeDamage + " HP",
             ChatColor.GRAY + "Attack Speed: " + ChatColor.YELLOW + beeSpeed + "s",
             "",
-            ChatColor.GRAY + "Spawns a basic bee to attack mobs.",
-            ChatColor.GREEN + "Upgrades into Queen Bee or Swarm paths at Level 2."
+            ChatColor.GRAY + "Sends out a bee that stings single targets."
         ));
 
         // Build slot 19: Gold Tower (economy)
@@ -3513,12 +3508,9 @@ public class TowerManager {
             ChatColor.GOLD + "" + ChatColor.BOLD + "Gold Tower",
             ChatColor.GRAY + "Base Cost: " + ChatColor.YELLOW + goldCost + " Gold",
             ChatColor.GRAY + "Range: " + ChatColor.YELLOW + goldRange + " blocks",
-            ChatColor.GRAY + "Damage: " + ChatColor.RED + "None",
+            ChatColor.GRAY + "Gold per Barrel: " + ChatColor.YELLOW + goldPerBarrel + " Gold",
             "",
-            ChatColor.GRAY + "Spawns " + ChatColor.YELLOW + "gold barrels" + ChatColor.GRAY + " on the track.",
-            ChatColor.GRAY + "Click a barrel to claim " + ChatColor.YELLOW + goldPerBarrel + " Gold" + ChatColor.GRAY + ".",
-            ChatColor.GREEN + "Branches into High Roller, Syndicate",
-            ChatColor.GREEN + "or Gambling paths at Level 2."
+            ChatColor.GRAY + "Drops gold barrels that you click to collect."
         ));
 
         // Lay the just-placed tower items out by size and cost. We read each tower's item back from its build slot, clear the
@@ -3605,6 +3597,8 @@ public class TowerManager {
             int maxLevel = plugin.getTowerConfigManager().getMaxLevel(type, path);
 
             java.util.List<String> lore = new java.util.ArrayList<>();
+            lore.add(ChatColor.GRAY + describePath(path));
+            lore.add("");
             lore.add(ChatColor.GRAY + "Upgrade Cost: " + ChatColor.YELLOW + cost + " Gold");
             lore.add(ChatColor.GRAY + "Range: " + ChatColor.YELLOW + pRange + " blocks");
             lore.add(ChatColor.GRAY + "Damage: " + ChatColor.YELLOW + String.format("%.1f", pDamage) + " HP");
@@ -3656,6 +3650,30 @@ public class TowerManager {
         };
     }
 
+    /** What a tower can do from this level on that it couldn't before, or null if only its numbers go up. */
+    private static String newAbility(TowerType type, int level) {
+        if (type == TowerType.DRIPSTONE && level == 2) return "hazards on the path. Mobs that touch one take 15% more damage.";
+        if (type == TowerType.GOLEM && level == 2) return "an Iron Golem that knocks mobs into the air.";
+        if (type == TowerType.THUNDER && level == 3) return "strikes every mob on your path at once.";
+        return null;
+    }
+
+    /** One line about an upgrade path, for the menu where players choose one. */
+    private static String describePath(String path) {
+        return switch (path) {
+            case "gatling" -> "Shoots single targets extremely fast.";
+            case "scatter" -> "Sprays arrows over a wide area.";
+            case "bigger_bombs" -> "Throws bigger bombs that hit harder.";
+            case "landmines" -> "Places landmines on the path.";
+            case "queen_bee" -> "Sends out one huge bee that hits hard.";
+            case "swarm" -> "Sends out many small, fast bees.";
+            case "high_roller" -> "Barrels hold more gold but disappear sooner.";
+            case "syndicate" -> "Collects its barrels for you.";
+            case "gambling" -> "Barrels hold a random prize, good or bad.";
+            default -> "";
+        };
+    }
+
     private void appendPathSpecialStat(java.util.List<String> lore, TowerType type, String path, int level) {
         switch (path) {
             case "scatter" -> lore.add(ChatColor.GRAY + "Shots per Attack: " + ChatColor.YELLOW
@@ -3678,7 +3696,6 @@ public class TowerManager {
             case "syndicate" -> {
                 int gpb = plugin.getGameManager().goldEarned(plugin.getTowerConfigManager().getStat(type, path, level, "gold_per_barrel", 60));
                 lore.add(ChatColor.GRAY + "Auto-collects: " + ChatColor.YELLOW + gpb + " Gold" + ChatColor.GRAY + " per barrel");
-                lore.add(ChatColor.GRAY + "No clicking required.");
             }
             case "gambling" -> {
                 double middle = plugin.getGameManager().goldEarned((int) (double) plugin.getTowerConfigManager().getStat(type, path, level, "gambling_middle", 500.0));
@@ -3686,7 +3703,6 @@ public class TowerManager {
                 lore.add(ChatColor.GRAY + "Payout: usually around " + ChatColor.YELLOW + String.format(java.util.Locale.US, "%,.0f Gold", middle));
                 lore.add(ChatColor.GRAY + "Jackpot: " + ChatColor.GOLD + String.format(java.util.Locale.US, "%,.0f Gold", jackpot) + ChatColor.GRAY + " (super rare)");
                 lore.add(ChatColor.GRAY + "Bad luck: " + ChatColor.RED + gamblingBadLuck(level) + ChatColor.GRAY + " of barrels");
-                lore.add(ChatColor.DARK_PURPLE + "Risk: barrels may help " + ChatColor.GRAY + "or " + ChatColor.RED + "harm" + ChatColor.GRAY + " you!");
             }
         }
     }

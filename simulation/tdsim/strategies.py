@@ -149,11 +149,6 @@ def works_on(tower, path, tower_text, mob_text):
     deflects = re.search(r"Deflects all shots from (.*) Towers", mob_text)
     if deflects and tower in deflects.group(1).lower().split(" and "):
         return 0
-    exempt = re.search(r"\((\w+)s immune\)", tower_text)
-    if exempt and exempt.group(1).upper() in mob_text.split("\n")[0]:
-        return 0
-    if "dodges projectiles" in mob_text and tower in ("archer", "turret"):
-        return 0.5
     return 0.7 if "chance to dodge" in mob_text else 1
 
 
@@ -336,7 +331,7 @@ class ScriptedPlayer:
                 The whole crowd is rarely in range at once, so half of it counts, up to 8.
                 """
                 crowd = max(1, self.crowd.get(look, 1) / 2)
-                most = 8 if re.search(r"all mobs|AoE|explosive", self.tower_text[t]) else number(r"T2: (\d+) spikes", self.tower_text[t], 1)
+                most = 8 if re.search(r"all mobs|AoE|explosive", self.tower_text[t]) else number(r"Spikes at level 2: (\d+)", self.tower_text[t], 1)
                 area = min(most, crowd)
                 return area * self.damage[t] / number(r"Attack Speed: ([\d.]+)", self.tower_text[t], 5) / self.price[t]
             tower = max(fits, key=value)

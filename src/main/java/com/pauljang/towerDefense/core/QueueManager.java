@@ -48,6 +48,11 @@ public class QueueManager {
         return lines.get(mode).players.size();
     }
 
+    /** Everyone in this queue, first come first served. */
+    public List<UUID> getQueued(MatchMode mode) {
+        return List.copyOf(lines.get(mode).players);
+    }
+
     /** Seconds until this queue's vote starts. Only means something while someone is queued. */
     public int getSecondsLeft(MatchMode mode) {
         return lines.get(mode).secondsLeft;
@@ -94,6 +99,7 @@ public class QueueManager {
         removeVoteItem(player); // leaving MP for SP: drop the MP vote item
         singlePlayerQueue.add(uuid);
         player.sendMessage(ChatColor.GREEN + "You joined the Single Player queue!");
+        if (!plugin.getBots().isEmpty()) player.sendMessage(ChatColor.GRAY + "The bots only play multiplayer, so they wait in the lobby.");
         plugin.getLogger().info(player.getName() + " joined Single Player queue. Queue size: " + singlePlayerQueue.size());
         checkQueues();
         tellIfWaiting(player);
@@ -137,6 +143,7 @@ public class QueueManager {
         }
 
         private boolean isReady() {
+            if (!plugin.getBots().anyPerson(players)) return false; // bots never play on their own
             return players.size() >= getMaxPlayers() || (players.size() >= 2 && secondsLeft <= 0);
         }
 
@@ -147,7 +154,7 @@ public class QueueManager {
             if (first) {
                 startCountdown(getWaitSeconds());
                 addedTime.add(uuid);
-            } else if (addedTime.add(uuid)) {
+            } else if (addedTime.add(uuid) && !plugin.getBots().isBot(uuid)) {
                 secondsLeft += getExtraSeconds();
             }
             giveVoteItem(player);
@@ -446,7 +453,7 @@ public class QueueManager {
     public boolean forceStartMultiplayer() {
         if (!canStart()) return false;
         for (Line line : linesByWait()) {
-            if (line.players.isEmpty()) continue;
+            if (!plugin.getBots().anyPerson(line.players)) continue;
             line.start();
             return true;
         }
@@ -472,6 +479,23 @@ public class QueueManager {
             this.options = options;
             this.singlePlayer = singlePlayer;
             this.mode = mode;
+            if (hasTeams()) putBotsTogether();
+        }
+
+        /** Puts the bots on one team, so that people play against them. Anyone can still choose otherwise. */
+        private void putBotsTogether() {
+            List<UUID> bots = participants.stream().filter(plugin.getBots()::isBot).toList();
+            String team = bots.size() > teamSize("2") ? "1" : "2";
+            for (UUID id : bots) {
+                if (membersOf(team).size() < teamSize(team)) teamPicks.put(id, team);
+            }
+        }
+
+        /** Frees a place on a full team by sending a bot away from it. */
+        private void makeRoom(String team) {
+            List<UUID> members = membersOf(team);
+            if (members.size() < teamSize(team)) return;
+            members.stream().filter(plugin.getBots()::isBot).findFirst().ifPresent(teamPicks::remove);
         }
 
         public void castVote(UUID uuid, int mapIndex) {
@@ -498,6 +522,7 @@ public class QueueManager {
             if (!hasTeams() || (slot != BLUE_SLOT && slot != RED_SLOT)) return false;
             String team = slot == BLUE_SLOT ? "1" : "2";
             UUID uuid = player.getUniqueId();
+            if (!team.equals(teamPicks.get(uuid))) makeRoom(team);
             if (team.equals(teamPicks.get(uuid))) {
                 teamPicks.remove(uuid);
             } else if (membersOf(team).size() >= teamSize(team)) {
@@ -568,7 +593,8 @@ public class QueueManager {
         private void playerLeft(Player leaver) {
             if (finished) return;
             UUID gone = leaver.getUniqueId();
-            if (participants.size() > 2) {
+            boolean peopleLeft = participants.stream().anyMatch(id -> !id.equals(gone) && !plugin.getBots().isBot(id));
+            if (participants.size() > 2 && peopleLeft) {
                 participants.remove(gone);
                 activeVotes.remove(gone);
                 votes.remove(gone);

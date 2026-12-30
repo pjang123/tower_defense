@@ -1729,8 +1729,7 @@ public class MobManager {
                 sendWaveLore.toArray(new String[0])));
         gui.setItem(50, createGUIItem(Material.CHEST_MINECART,
                 ChatColor.AQUA + "" + ChatColor.BOLD + "Express Delivery",
-                ChatColor.GRAY + "Send all queued mobs at the same time",
-                ChatColor.GRAY + "instead of one every second.",
+                ChatColor.GRAY + "Sends your whole queue at once.",
                 ChatColor.GOLD + "Extra Cost: " + ChatColor.YELLOW + getExpressCost(player.getUniqueId()) + " Gold"
                         + ChatColor.GRAY + " (" + plugin.getConfig().getInt("economy.express-delivery-percent") + "% of the queue)"));
         gui.setItem(51, createGUIItem(Material.NETHER_STAR,
@@ -1760,6 +1759,36 @@ public class MobManager {
         return item;
     }
 
+    /**
+     * One line about what a mob does at this tier, for both mob menus. The simulation's bots read these lines
+     * too (works_on in simulation/tdsim/strategies.py), so change them together.
+     */
+    private String describe(String chain, int tier) {
+        return switch (chain.toLowerCase().replace('_', ' ')) {
+            case "zombie" -> "Cheap mob with no special ability.";
+            case "spider" -> tier >= 4 ? "Invisible: only Fire Towers can target it." : "Fast mob that can't be poisoned.";
+            case "skeleton" -> tier >= 4 ? "Strong mob that can't be set on fire." : "Average mob with no special ability.";
+            case "creeper" -> tier == 1 ? "Explodes at the castle for heavy damage."
+                    : tier < 5 ? "Explodes at the castle and slowly heals itself."
+                    : "Explodes at the castle. Its death knocks out nearby towers.";
+            case "silverfish" -> "Small mob that Archer, Poison and Ice Towers can't hurt.";
+            case "blaze" -> "Flies and can't be set on fire.";
+            case "zombie pigman" -> "Tougher zombie that can't be set on fire.";
+            case "witch" -> "Heals nearby mobs by " + witchHeal(tier) + " HP every 30 seconds.";
+            case "slime" -> "Shrinks and keeps going twice before it dies.";
+            case "giant" -> "Summons zombies and slowly heals itself.";
+            case "warden" -> "Makes nearby mobs faster and tougher.";
+            case "ravager" -> "Heavy mob that can't be slowed or frozen.";
+            case "hoglin" -> tier >= 5 ? "Strong mob that can't be set on fire." : "Strong mob with no special ability.";
+            case "enderman" -> "Has a 30% chance to dodge each attack.";
+            case "endermite" -> "Small mob that can't be teleported.";
+            case "breeze" -> "Flies. Deflects all shots from Archer and Turret Towers and bows.";
+            case "evoker" -> "Has a shield that must be broken first.";
+            case "vex" -> "Flies. Splits in two when slowed, frozen or teleported.";
+            default -> "";
+        };
+    }
+
     private org.bukkit.inventory.ItemStack createChainGUIItem(Player player, String chain, int queuedCount) {
         int tier = plugin.getGameManager().getMobTier(player.getUniqueId(), chain);
         MobStateProfile profile = upgradeRegistry.getProfile(chain, tier);
@@ -1786,9 +1815,7 @@ public class MobManager {
             if (!profile.getImmunities().isEmpty()) {
                 lore.add(ChatColor.AQUA + "Immune: " + String.join(", ", profile.getImmunities()));
             }
-            if (!profile.getSpecialMechanics().isEmpty()) {
-                lore.add(ChatColor.LIGHT_PURPLE + profile.getSpecialMechanics());
-            }
+            lore.add(ChatColor.LIGHT_PURPLE + describe(chain, tier));
         }
         Mastery buff = Mastery.of(chain);
         if (buff != null) {
@@ -1913,29 +1940,8 @@ public class MobManager {
         meta.setDisplayName(color + "Tier " + tier + ": " + profile.getEntityType().name() + selectedTag + lockedTag);
 
         List<String> lore = new ArrayList<>();
-        // Readable ability explanation mapped from the raw special-mechanics string (no ugly raw text).
-        String mech = profile.getSpecialMechanics();
-        if (mech != null && !mech.isEmpty() && (!mech.equals("None") || profile.getEntityType() == EntityType.CREEPER)) {
-            List<String> explain = new ArrayList<>();
-            if (profile.getEntityType() == EntityType.BREEZE) explain.add(ChatColor.GRAY + "- Deflects all shots from Archer and Turret Towers, and from bows");
-            if (profile.getEntityType() == EntityType.CREEPER) explain.add(ChatColor.GRAY + "- Explodes at the castle: hits it once, but hard");
-            if (mech.contains("Heals other mobs")) explain.add(ChatColor.GRAY + "- Heals nearby allied mobs for " + witchHeal(tier) + " HP every 30 seconds (but no Witches)");
-            if (mech.contains("Teleport Dodge")) explain.add(ChatColor.GRAY + "- 30% chance to dodge an attack and teleport");
-            if (mech.contains("High Dodge Chance"))
-                explain.add(ChatColor.GRAY + "- Frequently deflects or dodges projectiles");
-            if (mech.contains("Flying")) explain.add(ChatColor.GRAY + "- Hovers above the track");
-            if (mech.contains("Splits") && mech.contains("on death")) explain.add(ChatColor.GRAY + "- Splits into smaller slimes on death");
-            if (mech.contains("Splits when")) explain.add(ChatColor.GRAY + "- Splits into two when slowed, frozen, or teleported (up to 4 times)");
-            if (mech.contains("Shielded")) explain.add(ChatColor.GRAY + "- Ringed by a spinning shield that absorbs all damage; it shatters at 0 HP and reforms after 60s");
-            if (mech.contains("Summons zombies")) explain.add(ChatColor.GRAY + "- Spawns zombies periodically");
-            if (mech.contains("Regenerates")) explain.add(ChatColor.GRAY + "- Slowly regenerates its own health");
-            if (mech.contains("Invisible")) explain.add(ChatColor.GRAY + "- Invisible; only Fire Towers can target it");
-            if (!explain.isEmpty()) {
-                lore.add(ChatColor.GOLD + "Ability Explanation:");
-                lore.addAll(explain);
-                lore.add("");
-            }
-        }
+        lore.add(ChatColor.LIGHT_PURPLE + describe(profile.getUpgradeChain(), tier));
+        lore.add("");
         if (!isUnlocked) {
             lore.add(ChatColor.RED + "Unlock Cost: " + ChatColor.YELLOW + getTierUnlockCost(tier) + " EXP");
             lore.add("");

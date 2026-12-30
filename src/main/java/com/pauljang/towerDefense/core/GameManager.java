@@ -1719,8 +1719,6 @@ public class GameManager {
         lore.add(ChatColor.GRAY + summary);
         lore.add("");
         for (String rule : rules) lore.add(ChatColor.YELLOW + "• " + rule);
-        lore.add(ChatColor.YELLOW + "• 2 to " + queue.getMaxPlayers() + " players, split into two teams");
-        lore.add(ChatColor.YELLOW + "• Vote for your map and pick your team");
         lore.add("");
         lore.add(ChatColor.WHITE + "Waiting: " + waiting + "/" + queue.getMaxPlayers() + (waiting > 0 && seconds > 0 ? " (starts in " + seconds + "s)" : ""));
         lore.add(ChatColor.GREEN + "Click to join or leave the " + mode.getDisplayName() + " queue!");
@@ -3027,6 +3025,11 @@ public class GameManager {
         target.sendMessage(ChatColor.GOLD + "[Tower Defense] " + challenger.getName() + " has challenged you to a Tower Defense duel!");
         target.sendMessage(ChatColor.YELLOW + "Type " + ChatColor.GREEN + "/td accept" + ChatColor.YELLOW + " to accept the challenge!");
         target.playSound(target.getLocation(), Sound.EVENT_RAID_HORN, 0.8f, 1.0f);
+    }
+
+    /** True if someone has challenged this player to a duel in the last 30 seconds. */
+    public boolean isChallenged(UUID id) {
+        return id.equals(pendingChallengeTarget) && System.currentTimeMillis() - challengeTimestamp <= 30000L;
     }
 
     public void acceptChallenge(Player target) {

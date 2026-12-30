@@ -239,6 +239,10 @@ public final class SimBridge extends JavaPlugin implements Listener {
                 towers.addProperty(td.getTowerManager().getBuyTowerOrder().get(index).name().toLowerCase(), text(top(viewer), slot));
             }
         }
+        // The tower's upgrade menu shows this, which any player opens sooner or later.
+        int spikes = 1 + td.getTowerConfigManager().getStat(TowerType.DRIPSTONE, 2, "spike_rows", 0)
+                * td.getTowerConfigManager().getStat(TowerType.DRIPSTONE, 2, "spike_columns", 1);
+        towers.addProperty("dripstone", towers.get("dripstone").getAsString() + "\nSpikes at level 2: " + spikes);
         start.add("tower_menu", towers);
         JsonObject mobs = new JsonObject();
         for (String chain : chains()) {

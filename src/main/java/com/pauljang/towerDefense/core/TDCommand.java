@@ -1,6 +1,7 @@
 package com.pauljang.towerDefense.core;
 
 import com.pauljang.towerDefense.TowerDefense;
+import com.pauljang.towerDefense.bots.BeginnerBots;
 import com.pauljang.towerDefense.data.WaypointConfigManager;
 import com.pauljang.towerDefense.setup.SetupManager;
 import org.bukkit.ChatColor;
@@ -23,6 +24,37 @@ public class TDCommand implements CommandExecutor {
         this.plugin = plugin;
     }
 
+    /** Adds or removes one beginner bot, or both if no name is given. */
+    private void changeBots(Player player, boolean add, String which) {
+        if (plugin.getGameManager().isOrchestrated() || plugin.getGameManager().isMatchServerMode()) {
+            player.sendMessage(ChatColor.RED + "Bots only work when matches are played on the lobby server itself.");
+            return;
+        }
+        List<BeginnerBots.Style> styles = new java.util.ArrayList<>();
+        for (BeginnerBots.Style style : BeginnerBots.Style.values()) {
+            if (which == null || style.name().equalsIgnoreCase(which) || style.getPlayerName().equalsIgnoreCase(which)) styles.add(style);
+        }
+        if (styles.isEmpty()) {
+            player.sendMessage(ChatColor.RED + "Usage: /td " + (add ? "addbot" : "removebot") + " [builder|rusher]");
+            return;
+        }
+        boolean changed = false;
+        for (BeginnerBots.Style style : styles) {
+            try {
+                if (add ? plugin.getBots().add(style) : plugin.getBots().remove(style)) {
+                    changed = true;
+                    player.sendMessage(ChatColor.GREEN + style.getPlayerName() + (add ? " is in the lobby." : " was removed."));
+                } else {
+                    player.sendMessage(ChatColor.YELLOW + style.getPlayerName() + (add ? " is already here." : " isn't here."));
+                }
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                plugin.getLogger().log(java.util.logging.Level.SEVERE, "Could not add " + style.getPlayerName(), e);
+                player.sendMessage(ChatColor.RED + "Could not add " + style.getPlayerName() + ". The server log says why.");
+            }
+        }
+        if (add && changed) player.sendMessage(ChatColor.GRAY + "Join the Blitz or Standard queue and the bots join it too.");
+    }
+
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (!(sender instanceof Player)) {
@@ -33,7 +65,7 @@ public class TDCommand implements CommandExecutor {
         Player player = (Player) sender;
 
         if (args.length == 0) {
-            player.sendMessage(ChatColor.RED + "Usage: /td <list|start|stop|status|plotmode [arena]|deleteplotmode [arena]|waypointmode [arena]|wand|clearwaypoints [arena]|saveconfig|loadworld|unloadworld|spawnmob|gui|upgrades|giveitems|givegold|givexp|setarena|challenge|accept|lobby|forfeit|pay|vote|forcestart|armageddon>");
+            player.sendMessage(ChatColor.RED + "Usage: /td <list|start|stop|status|plotmode [arena]|deleteplotmode [arena]|waypointmode [arena]|wand|clearwaypoints [arena]|saveconfig|loadworld|unloadworld|spawnmob|gui|upgrades|giveitems|givegold|givexp|setarena|challenge|accept|lobby|forfeit|pay|vote|forcestart|armageddon|addbot [builder|rusher]|removebot [builder|rusher]>");
             return true;
         }
 
@@ -69,6 +101,8 @@ public class TDCommand implements CommandExecutor {
                 player.sendMessage(ChatColor.YELLOW + "/td gui " + ChatColor.WHITE + "- Open the Mob Spawner GUI");
                 player.sendMessage(ChatColor.YELLOW + "/td upgrades " + ChatColor.WHITE + "- Open the Player Upgrades GUI");
                 player.sendMessage(ChatColor.YELLOW + "/td armageddon " + ChatColor.WHITE + "- Force Armageddon mode in your match for testing (Admin)");
+                player.sendMessage(ChatColor.YELLOW + "/td addbot [builder|rusher] " + ChatColor.WHITE + "- Add one or both beginner bots to the lobby. They join the queue you join (Admin)");
+                player.sendMessage(ChatColor.YELLOW + "/td removebot [builder|rusher] " + ChatColor.WHITE + "- Remove one or both bots (Admin)");
                 break;
 
             case "gui":
@@ -302,6 +336,15 @@ public class TDCommand implements CommandExecutor {
                 }
                 gameManager.endMatch(stopMatch);
                 player.sendMessage(ChatColor.GREEN + "Match ended.");
+                break;
+
+            case "addbot":
+            case "removebot":
+                if (!player.hasPermission("towerdefense.admin") && !player.isOp()) {
+                    player.sendMessage(ChatColor.RED + "You must be OP or have towerdefense.admin to use this command.");
+                    break;
+                }
+                changeBots(player, args[0].equalsIgnoreCase("addbot"), args.length > 1 ? args[1] : null);
                 break;
 
             case "forcestart":
