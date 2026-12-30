@@ -38,17 +38,26 @@ Pick a mode from the lobby menu.
 | Normal | 100% | 100% |
 | Hard | 150% | 75% |
 
+**1v1 and 2v2** each have their own queue in the lobby menu. In a 2v2:
+
+- **Pick your team** (Blue or Red) during the map vote. Anyone who doesn't pick gets a free place.
+- **You share** a castle, a path and its plots with your teammate. Gold, EXP, upgrades and unlocked mobs are your own.
+- **Kill gold is split** between the teammates, and EXP goes to whoever sent the mob. Passive income is not split.
+- **Send gold** to your teammate with `/td pay <amount>`. It comes out of your own gold, so you can't send more than you have.
+- **Towers:** you can upgrade, repair and re-target your teammate's towers, but only the player who placed a tower can destroy it or collect its gold.
+- **If your teammate leaves,** the match goes on and their towers become yours.
+
 You can also challenge someone directly to a 1v1 duel with `/td challenge <player>`. They have 30 seconds to `/td accept`.
 
 ## How a match works
 
-1. **Queue up.** Join a queue from the lobby menu. A multiplayer match starts when the queue is full, then everyone votes on a map.
+1. **Queue up.** Join a queue from the lobby menu. When a multiplayer queue is full, everyone votes on a map and the match starts. If someone leaves before it begins, it is cancelled and the others go back to the front of the queue. A server plays one match at a time (unless each match gets its own container), so a full queue may have to wait for the current match to end.
 2. **Build phase.** You get a short build phase (10 seconds) before mobs can be sent. Use it to place your first towers.
 3. **Defend.** Mobs walk the path from their spawn to your castle. Your castle starts with **5,000 health**, and every mob that reaches it takes a bite out of that.
 4. **Fight back yourself.** You aren't just a builder: you have a sword and a bow, and you can upgrade both.
 5. **Game over.** In multiplayer, the first castle to fall loses (if both fall together it's a draw). In single player, the run ends when your castle falls. At the end you see your stats: how long it lasted, mobs spawned and killed, gold earned and XP gained.
 
-Leave a match with `/td forfeit` (or `/td lobby`), which counts as a loss.
+Leave a match with `/td forfeit` (or `/td lobby`), which counts as a loss. In a team match your teammates play on without you.
 
 ## Gold and EXP
 
@@ -56,7 +65,7 @@ There are two currencies.
 
 **Gold** builds and upgrades towers, and casts spells. You start with 150 gold and earn more by:
 
-- **Killing mobs** on your path (each mob has a gold bounty).
+- **Killing mobs** on your path (each mob has a gold bounty, split between teammates).
 - **Passive income** from your gold generator, every second.
 - **Gold Towers**, which drop collectible barrels of gold on the track.
 
@@ -66,7 +75,7 @@ There are two currencies.
 
 Each arena has **plots** beside the path, marked out on the map.
 
-- **Right-click an empty plot** to open the **Build a Tower** menu. The top row has the basic towers, the bottom row the advanced ones. Your current gold is shown at the bottom.
+- **Right-click an empty plot** to open the **Build a Tower** menu. The top row has the 3x3 towers, which fit on every plot. The bottom row has the 5x5 towers, which need a large plot. Your current gold is shown at the bottom.
 - **Right-click a plot with a tower** to manage it:
   - **Upgrade** it to the next level.
   - **Choose a path:** some towers branch into two or three specialisations. Picking one locks it in.
@@ -106,9 +115,9 @@ Costs are the price to build. Every tower can be upgraded after that.
 
 **Gold Tower paths:**
 
-- **High Roller:** big payouts per barrel (150, then 200, then 300 gold), but the barrels disappear faster each level (15 s, 10 s, 5 s). Barrels flash in their last 3 seconds. Rewards paying attention.
-- **Syndicate:** the tower collects its own barrels for you after about 2 seconds, for a smaller payout (60, 75, 100 gold). No clicking needed.
-- **Gambling:** every barrel is a gamble. Most of the time it's gold, anywhere from 1 to 10,000 (a jackpot is very rare). Sometimes it's an event instead: a damage boost for your towers, or a setback like weakness, slower towers, or a wave of mobs sent down your own path.
+- **High Roller:** big payouts per barrel (210, then 280, then 345 gold), but the barrels disappear faster each level (15 s, 10 s, 5 s). Barrels flash in their last 3 seconds. Rewards paying attention.
+- **Syndicate:** the tower collects its own barrels for you after about 2 seconds, for slightly less gold (190, 240, 330). No clicking needed.
+- **Gambling:** every barrel is a gamble. Most of the time it's gold, usually around 300, 400 or 500 depending on the level, sometimes much less or more. On average that is a bit less than the other two paths earn, but one prize in 10,000 is the 1,000,000 gold jackpot. Just as rarely, a barrel switches off all of your team's towers for 30 seconds. Sometimes it's an event instead: a damage boost for your towers, or a setback like weakness, slower towers, or a wave of mobs sent down your own path.
 
 ## Mobs
 
@@ -128,7 +137,7 @@ There are 18 kinds of mob, each with 5 tiers. Higher tiers have more health, hit
 | Hoglin | Charges hard and shrugs off knockback; fire resistant at tier 5 |
 | Enderman | Teleports to dodge attacks |
 | Endermite | Comes in swarms |
-| Breeze | Flies fast and deflects all shots from Archer and Gatling Towers |
+| Breeze | Flies fast and deflects all shots from Archer and Turret Towers, and from bows. Everything else hurts it |
 | Evoker | Surrounded by a shield ring that soaks up damage; break the shield before you can hurt it |
 | Vex | Flies, and splits in two when it's slowed, stunned or teleported |
 
@@ -149,7 +158,9 @@ Sending mobs costs gold, but when the other team kills them, **you** earn the EX
 
 ## Spells and sabotage
 
-Spells are in the **Player Upgrades Menu** (the emerald in your hotbar, or `/td upgrades`) and cost gold. Casting the same spell again within 10 seconds doubles its price each time.
+Spells are in the **Player Upgrades Menu** (the emerald in your hotbar, or `/td upgrades`) and cost gold. You can cast each spell 3 times per match. Casting the same spell again within 10 seconds doubles its price each time.
+
+The TNT in the bottom right corner of that menu sells all of your towers at once for half of what you paid. It asks for confirmation first. Withered towers have to be repaired before they can be sold.
 
 **On your own path:**
 
@@ -179,12 +190,16 @@ Also in the Player Upgrades Menu. These cost **EXP** and last for the rest of th
 
 ## Armageddon
 
-Multiplayer matches can't stall forever. Twenty-five minutes in (with a countdown from the 5-minute mark), **Armageddon** begins:
+When a multiplayer match drags on, the players can vote to start **Armageddon**. Then:
 
 - Night falls.
 - Castles above 25% health drop to 25%. Weaker castles keep the health they have.
 - Mobs you send get +25% health and speed.
-- A Wither boss appears on each team's path. It can't be killed, and it fires skulls that disable towers until you pay to repair them, faster and faster as Armageddon goes on.
+- A Wither boss appears on each team's path. It can't be killed, and it fires skulls that disable towers within 15 blocks of it until you pay to repair them (a repaired tower is safe from the Wither for 3 minutes; its menu shows the time left), faster and faster as Armageddon goes on.
+
+**Voting for it:** use `/td vote` or the skull in the Player Upgrades Menu. It takes more than half of the players, with at least one from each team: both players in a 1v1, three of the four in a 2v2. Voting again takes your vote back.
+
+Armageddon doesn't start by itself unless `armageddon-automatic` is `true` in `config.yml`. Then it begins after 25 minutes, with a countdown for the last 5.
 
 From there, it's a race to see whose castle falls first. Single player has no Armageddon.
 
@@ -195,6 +210,8 @@ From there, it's a race to see whose castle falls first. Single player has no Ar
 | `/td list` | Show all commands |
 | `/td challenge <player>` | Challenge someone to a 1v1 duel |
 | `/td accept` | Accept a duel challenge |
+| `/td pay [player] <amount>` | Send some of your gold to a teammate (the name is only needed with more than one) |
+| `/td vote` | Vote to start Armageddon now, or take back your vote |
 | `/td forfeit` | Give up the current match |
 | `/td lobby` | Go back to the lobby (forfeits a match in progress) |
 | `/td gui` | Open the Mob Spawner Menu |
@@ -223,6 +240,8 @@ when the match goes live (the start of the build phase).
 | `tower_place`, `tower_upgrade`, `tower_sell`, `tower_targeting`, `tower_reenable` | Tower decisions |
 | `mob_unlock`, `mob_queue`, `mob_dequeue`, `mob_queue_clear`, `mob_send` | Mob decisions |
 | `spell_cast`, `player_upgrade` | Spells and gear upgrades |
+| `gold_send` | Gold sent to a teammate |
+| `armageddon_vote` | A vote to start Armageddon early, given or taken back |
 | `player_disconnect`, `player_forfeit` | A player left before the end |
 | `match_end` | Winner, reason, castle health and final player stats |
 | `match_aborted` | The match was cancelled or the server stopped |

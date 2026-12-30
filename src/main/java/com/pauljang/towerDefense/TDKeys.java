@@ -22,6 +22,8 @@ public final class TDKeys {
     public static NamespacedKey ARENA;
     public static NamespacedKey GOLD_REWARD;
     public static NamespacedKey XP_REWARD;
+    /** UUID of the player who sent the mob; missing on wave mobs and mobs from gambling towers. */
+    public static NamespacedKey SENDER;
     public static NamespacedKey CASTLE_DAMAGE;
     public static NamespacedKey IMMUNITIES;
     public static NamespacedKey SLOW_IMMUNE;
@@ -48,6 +50,7 @@ public final class TDKeys {
         ARENA = new NamespacedKey(plugin, "td_arena");
         GOLD_REWARD = new NamespacedKey(plugin, "td_gold_reward");
         XP_REWARD = new NamespacedKey(plugin, "td_xp_reward");
+        SENDER = new NamespacedKey(plugin, "td_sender");
         CASTLE_DAMAGE = new NamespacedKey(plugin, "td_castle_damage");
         IMMUNITIES = new NamespacedKey(plugin, "td_immunities");
         SLOW_IMMUNE = new NamespacedKey(plugin, "td_slow_immune");

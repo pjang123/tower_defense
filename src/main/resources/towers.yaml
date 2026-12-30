@@ -439,8 +439,12 @@ beehive:
 # at Level 2 into three paths (see TowerManager.tickGoldTower):
 #   - high_roller: big payouts but a tightening despawn timer (active micro-management)
 #   - syndicate:   the tower auto-collects barrels for a smaller, taxed yield (passive)
-#   - gambling:    each barrel rolls a random payout (1-10000, decreasing odds) with a chance of a
-#                  good/bad event instead (see TowerManager.applyGamblingOutcome)
+#   - gambling:    each barrel rolls a random payout with a 30% chance of a good/bad event instead
+#                  (see TowerManager.applyGamblingOutcome). The payout is a bell curve around
+#                  gambling_middle; gambling_spread is its width (0.35 = two out of three prizes
+#                  within 35% of the middle). One gold prize in gambling_jackpot_one_in is
+#                  gambling_jackpot instead, and one in as many switches off all towers of the
+#                  player's team for gambling_blackout_seconds (0 = neither ever happens).
 # Per-level extras: cooldown = barrel spawn interval (ticks), gold_per_barrel, despawn_ticks
 # (0 = never), max_barrels (concurrent cap), auto_collect / auto_collect_ticks, gambling.
 gold:
@@ -463,7 +467,7 @@ gold:
         range: 8.0
         damage: 0.0
         cooldown: 400
-        gold_per_barrel: 150
+        gold_per_barrel: 210
         despawn_ticks: 300
         max_barrels: 4
       3:
@@ -471,7 +475,7 @@ gold:
         range: 9.0
         damage: 0.0
         cooldown: 360
-        gold_per_barrel: 200
+        gold_per_barrel: 280
         despawn_ticks: 200
         max_barrels: 4
       4:
@@ -479,7 +483,7 @@ gold:
         range: 10.0
         damage: 0.0
         cooldown: 320
-        gold_per_barrel: 300
+        gold_per_barrel: 345
         despawn_ticks: 100
         max_barrels: 5
     syndicate:
@@ -488,7 +492,7 @@ gold:
         range: 9.0
         damage: 0.0
         cooldown: 400
-        gold_per_barrel: 60
+        gold_per_barrel: 190
         auto_collect: true
         auto_collect_ticks: 40
         max_barrels: 4
@@ -497,7 +501,7 @@ gold:
         range: 10.0
         damage: 0.0
         cooldown: 340
-        gold_per_barrel: 75
+        gold_per_barrel: 240
         auto_collect: true
         auto_collect_ticks: 40
         max_barrels: 5
@@ -506,7 +510,7 @@ gold:
         range: 11.0
         damage: 0.0
         cooldown: 340
-        gold_per_barrel: 100
+        gold_per_barrel: 330
         auto_collect: true
         auto_collect_ticks: 40
         max_barrels: 5
@@ -517,6 +521,11 @@ gold:
         damage: 0.0
         cooldown: 480
         gambling: true
+        gambling_middle: 300
+        gambling_spread: 0.35
+        gambling_jackpot: 1000000
+        gambling_jackpot_one_in: 10000
+        gambling_blackout_seconds: 30
         despawn_ticks: 300
         max_barrels: 3
       3:
@@ -525,6 +534,11 @@ gold:
         damage: 0.0
         cooldown: 440
         gambling: true
+        gambling_middle: 400
+        gambling_spread: 0.35
+        gambling_jackpot: 1000000
+        gambling_jackpot_one_in: 10000
+        gambling_blackout_seconds: 30
         despawn_ticks: 260
         max_barrels: 4
       4:
@@ -533,5 +547,10 @@ gold:
         damage: 0.0
         cooldown: 400
         gambling: true
+        gambling_middle: 500
+        gambling_spread: 0.35
+        gambling_jackpot: 1000000
+        gambling_jackpot_one_in: 10000
+        gambling_blackout_seconds: 30
         despawn_ticks: 220
         max_barrels: 4

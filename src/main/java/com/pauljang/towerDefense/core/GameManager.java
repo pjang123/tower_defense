@@ -308,6 +308,7 @@ public class GameManager {
             String arena = mapData.isSinglePlayer() ? SINGLE_PLAYER_ARENA : ((i % 2 == 0) ? "1" : "2");
             match.addPlayer(p, arena);
             playerToMatch.put(id, match);
+            plugin.getQueueManager().leaveQueues(id);
 
             p.sendMessage(ChatColor.GREEN + "Match starting in 5 seconds...");
             String teamWord = "1".equals(arena) ? ChatColor.BLUE + "Blue" : ChatColor.RED + "Red";
@@ -316,17 +317,12 @@ public class GameManager {
             p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_PLING, 1.0f, 1.0f);
         }
 
-        // Someone left during the map vote or world load: don't start a versus match with one side empty.
-        // (An admin /td forcestart with a single queued player is still allowed.)
-        if (!mapData.isSinglePlayer() && playerIds.size() > 1 && !match.getPlayers().isEmpty()
-                && new java.util.HashSet<>(match.getPlayerArenas().values()).size() < 2) {
-            for (UUID id : match.getPlayers()) {
-                Player p = Bukkit.getPlayer(id);
-                if (p != null) p.sendMessage(ChatColor.RED + "Your opponent left before the match started. Match cancelled.");
-            }
-            endMatch(match);
+        // Someone left while the world was loading: don't start a versus match with a side short of players.
+        if (!mapData.isSinglePlayer() && match.getPlayers().size() < playerIds.size()) {
+            cancelBeforeStart(match, "A player");
             return;
         }
+        match.getPlayers().forEach(id -> tellTeammates(match, id));
 
         // Countdown
         final int[] countdown = {5};
@@ -340,7 +336,7 @@ public class GameManager {
             countdown[0]--;
             if (countdown[0] > 0) {
                 for (UUID id : playerIds) {
-                    Player p = Bukkit.getPlayer(id);
+                    Player p = playerIn(match, id);
                     if (p != null) {
                         p.sendTitle(ChatColor.YELLOW + String.valueOf(countdown[0]), "", 0, 25, 5);
                         p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_HAT, 1.0f, 1.0f);
@@ -350,12 +346,11 @@ public class GameManager {
                 countdownTask[0].cancel();
 
                 // Teleport all players
-                for (int i = 0; i < playerIds.size(); i++) {
-                    UUID id = playerIds.get(i);
-                    Player p = Bukkit.getPlayer(id);
+                for (UUID id : playerIds) {
+                    Player p = playerIn(match, id);
                     if (p == null) continue;
 
-                    String arena = mapData.isSinglePlayer() ? SINGLE_PLAYER_ARENA : ((i % 2 == 0) ? "1" : "2");
+                    String arena = match.getPlayerArenas().get(id);
 
                     // Teleport to arena start (Waypoint 0)
                     org.bukkit.Location spawn = plugin.getWaypointConfigManager().getWaypoint(match, arena, "0");
@@ -400,7 +395,7 @@ public class GameManager {
                 updateCastleHologram(match, "2");
 
                 for (UUID id : playerIds) {
-                    Player p = Bukkit.getPlayer(id);
+                    Player p = playerIn(match, id);
                     if (p == null) continue;
                     p.sendTitle(ChatColor.GREEN + "" + ChatColor.BOLD + "Build Phase",
                             ChatColor.YELLOW + "Place towers — mobs unlock in 10s!", 5, 60, 10);
@@ -415,7 +410,7 @@ public class GameManager {
                     match.setStartTick(GameClock.now());
                     match.logEvent("build_phase_end");
                     for (UUID id : playerIds) {
-                        Player p = Bukkit.getPlayer(id);
+                        Player p = playerIn(match, id);
                         if (p == null) continue;
                         p.sendTitle(ChatColor.RED + "" + ChatColor.BOLD + "Mobs Incoming!",
                                 ChatColor.YELLOW + "The battle begins!", 5, 40, 10);
@@ -724,8 +719,9 @@ public class GameManager {
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
             match.setStartTick(GameClock.now());
             match.logEvent("build_phase_end");
+            match.getPlayers().forEach(id -> tellTeammates(match, id));
             for (UUID pid : match.getPlayers()) {
-                Player p = Bukkit.getPlayer(pid);
+                Player p = playerIn(match, pid);
                 if (p == null) continue;
                 p.sendTitle(ChatColor.RED + "" + ChatColor.BOLD + "Mobs Incoming!",
                         ChatColor.YELLOW + "The battle begins!", 5, 40, 10);
@@ -765,6 +761,181 @@ public class GameManager {
 
     public Match getPlayerMatch(UUID playerId) {
         return playerToMatch.get(playerId);
+    }
+
+    /** The match being played in this world, or null. */
+    public Match getMatchIn(World world) {
+        for (Match match : activeMatches.values()) {
+            if (world.equals(match.getWorld())) return match;
+        }
+        return null;
+    }
+
+    /** True while a match is loading or being played on this server; the screen after a match doesn't count. */
+    public boolean isMatchRunning() {
+        return activeMatches.keySet().stream().anyMatch(id -> !finishedMatches.contains(id));
+    }
+
+    /** True if every match gets a server of its own instead of running on this one. */
+    public boolean isOrchestrated() {
+        return orchestration.isEnabled();
+    }
+
+    // --- Teams ---
+
+    /** The player if they are online and still in this match. Someone who left it early is not. */
+    private Player playerIn(Match match, UUID id) {
+        return playerToMatch.get(id) == match ? Bukkit.getPlayer(id) : null;
+    }
+
+    /** Everyone still playing for one side of a match. */
+    public List<Player> getTeam(Match match, String arena) {
+        List<Player> team = new ArrayList<>();
+        for (UUID id : match.getPlayers()) {
+            Player p = playerIn(match, id);
+            if (p != null && arena.equals(match.getPlayerArenas().get(id))) team.add(p);
+        }
+        return team;
+    }
+
+    /** Tells a player who they are playing with. Does nothing if they are alone. */
+    private void tellTeammates(Match match, UUID id) {
+        Player player = playerIn(match, id);
+        if (player == null) return;
+        List<String> names = new ArrayList<>();
+        for (Player mate : getTeam(match, match.getPlayerArenas().get(id))) {
+            if (mate != player) names.add(mate.getName());
+        }
+        if (!names.isEmpty()) {
+            player.sendMessage(ChatColor.YELLOW + "You are playing with " + ChatColor.WHITE + String.join(", ", names));
+            player.sendMessage(ChatColor.YELLOW + "Send them gold with " + ChatColor.GREEN + "/td pay "
+                    + (names.size() > 1 ? "<player> " : "") + "<amount>");
+        }
+    }
+
+    /**
+     * Moves gold from one player's purse to a teammate's ({@code /td pay}). Nothing changes hands unless
+     * the amount is a whole number above 0 that the sender has. {@code mateName} may be null with only
+     * one teammate.
+     */
+    public void sendGold(Player from, String mateName, String amountText) {
+        UUID id = from.getUniqueId();
+        Match match = playerToMatch.get(id);
+        if (match == null || match.getCurrentState() != GameState.ACTIVE) {
+            from.sendMessage(ChatColor.RED + "You can only send gold during a match.");
+            return;
+        }
+        List<Player> mates = getTeam(match, getPlayerArena(id));
+        mates.remove(from);
+        if (mates.isEmpty()) {
+            from.sendMessage(ChatColor.RED + "You have no teammate to send gold to.");
+            return;
+        }
+        if (mateName == null && mates.size() > 1) {
+            from.sendMessage(ChatColor.RED + "Say who it's for: /td pay <player> <amount>");
+            return;
+        }
+        Player to = mateName == null ? mates.get(0)
+                : mates.stream().filter(p -> p.getName().equalsIgnoreCase(mateName)).findFirst().orElse(null);
+        if (to == null) {
+            from.sendMessage(ChatColor.RED + mateName + " is not on your team.");
+            return;
+        }
+        int amount;
+        try {
+            amount = Integer.parseInt(amountText);
+        } catch (NumberFormatException e) {
+            amount = 0;
+        }
+        // removeGold would add gold for a negative amount, so this check must come first.
+        if (amount <= 0) {
+            from.sendMessage(ChatColor.RED + "The amount must be a whole number above 0.");
+            return;
+        }
+        if (!removeGold(id, amount)) {
+            from.sendMessage(ChatColor.RED + "You don't have enough gold! You have " + getGold(id) + ".");
+            return;
+        }
+        // Not addGold: a gift doesn't count as gold earned in the match statistics.
+        match.getPlayerGold().merge(to.getUniqueId(), amount, Integer::sum);
+        logPlayerAction(id, "gold_send", "to", to.getUniqueId().toString(), "gold", amount);
+        from.sendMessage(ChatColor.GREEN + "You sent " + ChatColor.GOLD + amount + " gold" + ChatColor.GREEN + " to "
+                + to.getName() + ". You have " + getGold(id) + " left.");
+        to.sendMessage(ChatColor.GREEN + from.getName() + " sent you " + ChatColor.GOLD + amount + " gold"
+                + ChatColor.GREEN + "!");
+        to.playSound(to.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.2f);
+    }
+
+    /**
+     * Pays for a mob killed on {@code arena}'s path. The defenders share the gold: with twice the players
+     * sending mobs, each one still earns what a single defender does. The EXP goes to whoever sent the mob.
+     * If they left, or nobody did (gambling towers), the team across shares it. In single player there
+     * is no other team, so the defender gets it.
+     */
+    public void rewardKill(Match match, String arena, int gold, int exp, UUID sender) {
+        List<Player> defenders = getTeam(match, arena);
+        share(defenders, gold, (player, part) -> addGold(player.getUniqueId(), part, false));
+        defenders.forEach(player -> recordMobKilled(player.getUniqueId()));
+
+        if (sender != null && playerIn(match, sender) != null) {
+            addExp(sender, exp);
+        } else {
+            boolean alone = match.getMapData().isSinglePlayer();
+            share(alone ? defenders : getTeam(match, "1".equals(arena) ? "2" : "1"), exp,
+                    (player, part) -> addExp(player.getUniqueId(), part));
+        }
+    }
+
+    /** Splits an amount evenly. What is left over goes to random players, so it evens out over many kills. */
+    private static void share(List<Player> team, int amount, java.util.function.BiConsumer<Player, Integer> pay) {
+        if (team.isEmpty()) return;
+        List<Player> order = new ArrayList<>(team);
+        Collections.shuffle(order);
+        for (int i = 0; i < order.size(); i++) {
+            int part = amount / order.size() + (i < amount % order.size() ? 1 : 0);
+            if (part > 0) pay.accept(order.get(i), part);
+        }
+    }
+
+    /**
+     * A player leaves while their team plays on: their towers go to the teammates, who can then sell them
+     * and collect their gold, and their mob tiers and queued mobs are cleared.
+     */
+    private void leaveTeam(Match match, Player leaver) {
+        UUID id = leaver.getUniqueId();
+        List<Player> team = getTeam(match, match.getPlayerArenas().getOrDefault(id, "1"));
+        team.remove(leaver);
+        int next = 0;
+        for (com.pauljang.towerDefense.towers.Tower tower : plugin.getTowerManager().getPlacedTowers().values()) {
+            if (id.equals(tower.getOwnerId())) tower.setOwnerId(team.get(next++ % team.size()).getUniqueId());
+        }
+        playerMobTiers.remove(id);
+        playerUnlockedTiers.remove(id);
+        plugin.getMobManager().clearQueue(id);
+        for (Player mate : team) {
+            mate.sendMessage(ChatColor.YELLOW + "The match goes on without " + leaver.getName()
+                    + ". Their towers now belong to your team's other players.");
+        }
+        match.getArmageddonVotes().remove(id);
+    }
+
+    /** True for a versus match on this server that hasn't begun yet (countdown). */
+    private boolean isBeforeStart(Match match) {
+        return !isMatchServerMode() && !match.getMapData().isSinglePlayer() && match.getPlayers().size() > 1
+                && match.getCurrentState() == GameState.STARTING;
+    }
+
+    /** Calls off a match that hasn't begun because someone left, and puts the others back in the queue. */
+    private void cancelBeforeStart(Match match, String leaverName) {
+        List<UUID> rest = new ArrayList<>();
+        for (UUID id : match.getPlayers()) {
+            Player p = playerIn(match, id);
+            if (p == null) continue;
+            p.sendMessage(ChatColor.RED + leaverName + " left before the match started. Match cancelled.");
+            rest.add(id);
+        }
+        endMatch(match);
+        plugin.getQueueManager().requeue(rest);
     }
 
     public GameManager(TowerDefense plugin) {
@@ -1137,6 +1308,10 @@ public class GameManager {
         playerToMatch.remove(id); // also makes the kick + quit event pair run this only once
         playerScoreboards.remove(id);
 
+        if (isBeforeStart(match)) {
+            cancelBeforeStart(match, player.getName());
+            return;
+        }
         if (!finishedMatches.contains(match.getMatchId())) {
             match.logEvent("player_disconnect", "player", id.toString());
             String arena = match.getPlayerArenas().getOrDefault(id, "1");
@@ -1147,7 +1322,10 @@ public class GameManager {
                 p.sendMessage(ChatColor.RED + "[Tower Defense] " + player.getName() + " has disconnected!");
                 if (arena.equals(match.getPlayerArenas().get(other))) teammateOnline = true;
             }
-            if (!teammateOnline) {
+            if (teammateOnline) {
+                leaveTeam(match, player);
+                countArmageddonVotes(match);
+            } else {
                 match.setCurrentState(GameState.ENDED);
                 handleMatchEnd(match, match.getMapData().isSinglePlayer() ? null : ("1".equals(arena) ? "2" : "1"));
             }
@@ -1164,6 +1342,7 @@ public class GameManager {
     }
 
     public void handlePlayerDisconnect(Player player) {
+        plugin.getQueueManager().playerLeft(player);
         Match current = playerToMatch.get(player.getUniqueId());
         if (current != null) {
             handleMatchDisconnect(player, current);
@@ -1226,8 +1405,8 @@ public class GameManager {
     }
 
     /**
-     * Forfeits the match for the given player by zeroing their arena's castle health, which ends the
-     * game and awards the win to the opposing team. Returns the lobby shortly after.
+     * Gives up the match for one player. While a teammate is still playing, only this player goes back to
+     * the lobby and the match goes on. Otherwise it ends and the other team wins.
      */
     public void forfeit(Player player) {
         // Per-match games (single player and the cloned-world duels) track membership via playerToMatch,
@@ -1238,21 +1417,40 @@ public class GameManager {
             return;
         }
 
+        if (finishedMatches.contains(match.getMatchId())) { // already over: this is just the way out
+            returnToLobbyFromMatch(player);
+            return;
+        }
+        if (isBeforeStart(match)) {
+            playerToMatch.remove(player.getUniqueId());
+            player.sendMessage(ChatColor.YELLOW + "You left before the match started.");
+            cancelBeforeStart(match, player.getName());
+            return;
+        }
+
         String arena = match.getPlayerArenas().getOrDefault(player.getUniqueId(), "1");
 
         // Tell everyone in the match who forfeited.
         for (UUID id : new ArrayList<>(match.getPlayers())) {
-            Player p = Bukkit.getPlayer(id);
+            Player p = playerIn(match, id);
             if (p != null) {
                 p.sendMessage(ChatColor.RED + "[Tower Defense] " + player.getName() + " has forfeited the match!");
             }
+        }
+
+        match.logEvent("player_forfeit", "player", player.getUniqueId().toString());
+        if (getTeam(match, arena).size() > 1) {
+            leaveTeam(match, player);
+            player.leaveVehicle();
+            returnToLobbyFromMatch(player);
+            countArmageddonVotes(match);
+            return;
         }
 
         // Run the same end-of-match sequence as a castle defeat: winner splash, chat stats, and a
         // return-to-lobby compass. In multiplayer the opposing arena wins; single-player has no winner.
         // handleMatchEnd keeps the match world alive and schedules teardown, so players can read their
         // stats and leave via the compass rather than being yanked straight to the lobby.
-        match.logEvent("player_forfeit", "player", player.getUniqueId().toString());
         match.setCurrentState(GameState.ENDED);
         String winningArena = match.getMapData().isSinglePlayer() ? null : ("1".equals(arena) ? "2" : "1");
         handleMatchEnd(match, winningArena);
@@ -1402,23 +1600,31 @@ public class GameManager {
         }
         gui.setItem(11, singlePlayerItem);
 
-        // Slot 15: Multiplayer Queue
-        org.bukkit.inventory.ItemStack multiPlayerItem = new org.bukkit.inventory.ItemStack(org.bukkit.Material.DIAMOND_SWORD);
-        org.bukkit.inventory.meta.ItemMeta multiPlayerMeta = multiPlayerItem.getItemMeta();
-        if (multiPlayerMeta != null) {
-            multiPlayerMeta.setDisplayName(ChatColor.RED + "" + ChatColor.BOLD + "Multiplayer");
-            java.util.List<String> lore = new java.util.ArrayList<>();
-            lore.add(ChatColor.GRAY + "Play against other players!");
-            lore.add("");
-            lore.add(ChatColor.YELLOW + "• Send mobs to opponents");
-            lore.add(ChatColor.YELLOW + "• Vote for your map");
-            lore.add(ChatColor.YELLOW + "• Requires at least " + plugin.getConfig().getInt("game.players-per-match", 2) + " players");
-            lore.add("");
-            lore.add(ChatColor.GREEN + "Click to join multilayer queue!");
-            multiPlayerMeta.setLore(lore);
-            multiPlayerItem.setItemMeta(multiPlayerMeta);
-        }
-        gui.setItem(15, multiPlayerItem);
+        // One button for each multiplayer mode: 1v1, 2v2 and any larger one from the config
+        plugin.getQueueManager().getMultiplayerSlots().forEach((slot, players) -> {
+            int perTeam = players / 2;
+            org.bukkit.inventory.ItemStack item = new org.bukkit.inventory.ItemStack(
+                    perTeam == 1 ? org.bukkit.Material.IRON_SWORD : org.bukkit.Material.DIAMOND_SWORD, perTeam);
+            org.bukkit.inventory.meta.ItemMeta meta = item.getItemMeta();
+            if (meta != null) {
+                meta.setDisplayName(ChatColor.RED + "" + ChatColor.BOLD + QueueManager.modeName(players));
+                java.util.List<String> lore = new java.util.ArrayList<>();
+                lore.add(ChatColor.GRAY + (perTeam == 1 ? "Play against another player!" : "Play in teams of " + perTeam + "!"));
+                lore.add("");
+                lore.add(ChatColor.YELLOW + "• Send mobs to the other team");
+                lore.add(ChatColor.YELLOW + "• Vote for your map");
+                if (perTeam > 1) {
+                    lore.add(ChatColor.YELLOW + "• Pick your team during the vote");
+                    lore.add(ChatColor.YELLOW + "• Share one castle with your team");
+                }
+                lore.add("");
+                lore.add(ChatColor.WHITE + "Waiting: " + plugin.getQueueManager().getQueuedCount(players) + "/" + players);
+                lore.add(ChatColor.GREEN + "Click to join or leave the " + QueueManager.modeName(players) + " queue!");
+                meta.setLore(lore);
+                item.setItemMeta(meta);
+            }
+            gui.setItem(slot, item);
+        });
 
         player.openInventory(gui);
     }
@@ -1822,6 +2028,8 @@ public class GameManager {
             return;
         }
 
+        if (!isArmageddonAutomatic()) return;
+
         long elapsed = (GameClock.now() - match.getStartTick()) / GameClock.TICKS_PER_SECOND;
         long remaining = armageddonMinutes() * 60L - elapsed;
 
@@ -1839,7 +2047,7 @@ public class GameManager {
                             ? (threshold / 60) + " minute" + (threshold / 60 == 1 ? "" : "s")
                             : threshold + " second" + (threshold == 1 ? "" : "s");
                     for (UUID id : match.getPlayers()) {
-                        Player p = Bukkit.getPlayer(id);
+                        Player p = playerIn(match, id);
                         if (p == null) continue;
                         p.sendMessage(ChatColor.DARK_RED + "" + ChatColor.BOLD + "[Armageddon] "
                                 + ChatColor.RED + "The end draws near... " + ChatColor.YELLOW + pretty
@@ -1862,6 +2070,56 @@ public class GameManager {
         if (match.isArmageddonActive()) return false;
         triggerArmageddon(match);
         return true;
+    }
+
+    /** Adds a player's vote to start Armageddon now, or takes it back. */
+    public void toggleArmageddonVote(Player player) {
+        UUID id = player.getUniqueId();
+        Match match = playerToMatch.get(id);
+        String problem = null;
+        if (match == null || match.getCurrentState() != GameState.ACTIVE) problem = "You can only vote for Armageddon during a match.";
+        else if (match.getMapData().isSinglePlayer()) problem = "There is no Armageddon in single player.";
+        else if (match.isArmageddonActive()) problem = "Armageddon has already begun.";
+        else if (match.getStartTick() <= 0L) problem = "Wait until the build phase is over.";
+        if (problem != null) {
+            player.sendMessage(ChatColor.RED + problem);
+            return;
+        }
+        boolean added = match.getArmageddonVotes().add(id);
+        if (!added) match.getArmageddonVotes().remove(id);
+        match.logEvent("armageddon_vote", "player", id.toString(), "wants", added);
+        for (UUID other : match.getPlayers()) {
+            Player p = playerIn(match, other);
+            if (p == null) continue;
+            p.sendMessage(ChatColor.DARK_RED + "" + ChatColor.BOLD + "[Armageddon] " + ChatColor.YELLOW + player.getName()
+                    + (added ? " wants to start Armageddon now! " : " took back their vote. ")
+                    + ChatColor.GRAY + "(" + match.getArmageddonVotes().size() + "/" + armageddonVotesNeeded(match) + " votes)");
+            if (added && !match.getArmageddonVotes().contains(other)) {
+                p.sendMessage(ChatColor.GRAY + "Type " + ChatColor.GREEN + "/td vote" + ChatColor.GRAY + " if you agree.");
+            }
+        }
+        countArmageddonVotes(match);
+    }
+
+    /** More than half of everyone still playing: both players in a 1v1, three of four in a 2v2. */
+    private int armageddonVotesNeeded(Match match) {
+        return (getTeam(match, "1").size() + getTeam(match, "2").size()) / 2 + 1;
+    }
+
+    /** Starts Armageddon if enough players voted for it; also called when someone leaves, as that lowers the number needed. Each team needs a vote, so one can't force it on the other. */
+    private void countArmageddonVotes(Match match) {
+        java.util.Set<UUID> votes = match.getArmageddonVotes();
+        if (match.isArmageddonActive() || votes.size() < armageddonVotesNeeded(match)) return;
+        for (String arena : new String[]{"1", "2"}) {
+            List<Player> team = getTeam(match, arena);
+            if (!team.isEmpty() && team.stream().noneMatch(p -> votes.contains(p.getUniqueId()))) return;
+        }
+        triggerArmageddon(match);
+    }
+
+    /** False if Armageddon only comes when players vote for it. */
+    private boolean isArmageddonAutomatic() {
+        return plugin.getConfig().getBoolean("game.armageddon-automatic");
     }
 
     private int armageddonMinutes() {
@@ -1933,14 +2191,16 @@ public class GameManager {
 
         // Splash + chat explanation for everyone in the match.
         for (UUID id : match.getPlayers()) {
-            Player p = Bukkit.getPlayer(id);
+            Player p = playerIn(match, id);
             if (p == null) continue;
             p.sendTitle(ChatColor.DARK_RED + "" + ChatColor.BOLD + "ARMAGEDDON",
                     ChatColor.RED + "The final battle has begun!", 10, 80, 20);
             p.playSound(p.getLocation(), Sound.ENTITY_WITHER_SPAWN, 1.0f, 1.0f);
             p.sendMessage("");
             p.sendMessage(ChatColor.DARK_RED + "" + ChatColor.BOLD + "============ ARMAGEDDON ============");
-            p.sendMessage(ChatColor.RED + "The " + armageddonMinutes() + "-minute mark has passed and ARMAGEDDON is here:");
+            p.sendMessage(ChatColor.RED + (!isArmageddonAutomatic() || getMatchElapsedSeconds(match) < armageddonMinutes() * 60L
+                    ? "ARMAGEDDON is here:"
+                    : "The " + armageddonMinutes() + "-minute mark has passed and ARMAGEDDON is here:"));
             p.sendMessage(ChatColor.GRAY + " • Castles above 25% health have been reduced to " + ChatColor.RED + "25%" + ChatColor.GRAY + ".");
             p.sendMessage(ChatColor.GRAY + " • A " + ChatColor.DARK_RED + "Wither boss" + ChatColor.GRAY
                     + " now marches down each lane, firing skulls that " + ChatColor.RED + "disable towers" + ChatColor.GRAY + " until you pay to repair them.");
@@ -1949,7 +2209,7 @@ public class GameManager {
                 p.sendMessage(ChatColor.GRAY + " • They keep getting " + ChatColor.RED + "tougher every minute" + ChatColor.GRAY + ".");
             }
             if (plugin.getConfig().getDouble("game.armageddon-skull-doubling-minutes", 0) > 0) {
-                p.sendMessage(ChatColor.GRAY + " • Withers disable towers " + ChatColor.RED + "faster and faster" + ChatColor.GRAY + ".");
+                p.sendMessage(ChatColor.GRAY + " • Withers disable nearby towers " + ChatColor.RED + "faster and faster" + ChatColor.GRAY + ".");
             }
             p.sendMessage(ChatColor.GRAY + " • Night has fallen over the battlefield.");
             p.sendMessage(ChatColor.DARK_RED + "" + ChatColor.BOLD + "===================================");
@@ -1957,31 +2217,40 @@ public class GameManager {
         plugin.getLogger().info("Armageddon mode triggered for match " + match.getMatchId());
     }
 
+    /**
+     * How many skulls each Wither fires per second: slow at first, so a disabled tower is a recoverable
+     * setback, then doubling every {@code doubling} minutes (0 = never), up to one a second.
+     */
+    static double skullsPerSecond(double secondsPerSkull, double doubling, double minutes) {
+        double pace = 1 / Math.max(1, secondsPerSkull);
+        return doubling > 0 ? Math.min(1, pace * Math.pow(2, minutes / doubling)) : pace;
+    }
+
     /** While Armageddon is active, each Wither randomly lobs a skull that disables a tower on its team. */
     private void tickArmageddonWithers(Match match) {
         World world = match.getWorld();
         if (world == null) return;
-        // Skulls each Wither fires per second: about one every 8 seconds at first, so a disabled tower is a
-        // recoverable setback. The pace can keep doubling (up to 4 a second) until repairs no longer keep up.
-        double doubling = plugin.getConfig().getDouble("game.armageddon-skull-doubling-minutes", 0);
-        double pace = doubling > 0 ? Math.min(4, 0.12 * Math.pow(2, match.getArmageddonMinutes() / doubling)) : 0.12;
+        double pace = skullsPerSecond(plugin.getConfig().getDouble("game.armageddon-skull-seconds"),
+                plugin.getConfig().getDouble("game.armageddon-skull-doubling-minutes", 0), match.getArmageddonMinutes());
         for (UUID witherId : match.getArmageddonWithers()) {
             org.bukkit.entity.Entity ent = Bukkit.getEntity(witherId);
             if (!(ent instanceof org.bukkit.entity.Wither wither) || wither.isDead() || !wither.isValid()) continue;
-            for (double left = pace; left > 0; left--) {
-                if (random.nextDouble() < left) fireArmageddonSkull(wither);
-            }
+            if (random.nextDouble() < pace) fireArmageddonSkull(wither);
         }
     }
 
-    /** Launches a Wither skull at a random still-active tower on the Wither's team and disables it. */
+    /** Launches a Wither skull at a random still-active tower of the Wither's team near it, and disables it. */
     private void fireArmageddonSkull(org.bukkit.entity.Wither wither) {
         String arena = wither.getPersistentDataContainer().get(
                 com.pauljang.towerDefense.TDKeys.ARENA, org.bukkit.persistence.PersistentDataType.STRING);
 
+        double radius = plugin.getConfig().getDouble("game.armageddon-wither-radius");
+        Location at = wither.getLocation();
         java.util.List<com.pauljang.towerDefense.towers.Tower> candidates = new java.util.ArrayList<>();
         for (com.pauljang.towerDefense.towers.Tower tower : plugin.getTowerManager().getPlacedTowers().values()) {
-            if (tower.isDisabled()) continue;
+            if (tower.isDisabled() || tower.isWitherProtected()) continue;
+            Location c = tower.getCenterLocation();
+            if (radius > 0 && Math.hypot(c.getX() - at.getX(), c.getZ() - at.getZ()) > radius) continue;
             if (arena != null && !arena.equals(plugin.getPlotConfigManager().getPlotArena(tower.getPlotId()))) continue;
             candidates.add(tower);
         }
@@ -2003,7 +2272,7 @@ public class GameManager {
         long travelTicks = Math.max(5L, (long) (from.distance(to) / 0.8));
         final com.pauljang.towerDefense.towers.Tower disableTarget = target;
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            if (disableTarget.isDisabled()) return;
+            if (disableTarget.isDisabled() || disableTarget.isWitherProtected()) return; // may have been repaired meanwhile
             disableTarget.setDisabledUntil(Long.MAX_VALUE); // permanent for the rest of the match
             disableTarget.setArmageddonDisabled(true);      // distinct "withered" display vs. EMP
             Location c = disableTarget.getCenterLocation();
@@ -2076,12 +2345,13 @@ public class GameManager {
         for (UUID id : match.getPlayers()) {
             String name = Bukkit.getOfflinePlayer(id).getName();
             if (name == null) name = id.toString().substring(0, 8);
+            if (playerToMatch.get(id) != match) name += " (left)";
             if ("1".equals(match.getPlayerArenas().getOrDefault(id, "1"))) blueNames.add(name);
             else redNames.add(name);
         }
 
         for (UUID id : match.getPlayers()) {
-            Player p = Bukkit.getPlayer(id);
+            Player p = playerIn(match, id);
             if (p == null) continue;
             String arena = match.getPlayerArenas().getOrDefault(id, "1");
             boolean won = !singlePlayer && arena.equals(winnerArena);
@@ -2152,6 +2422,9 @@ public class GameManager {
             Match m = activeMatches.get(matchId);
             if (m != null) endMatch(m);
         }, 20L * 120L);
+
+        // Players waiting for this match to finish can start theirs, after a moment to read the results.
+        Bukkit.getScheduler().runTaskLater(plugin, () -> plugin.getQueueManager().checkQueues(), 20L * 10L);
     }
 
     /** A compass that returns a player from a finished match to the lobby (recognised by isLobbyCompass). */
@@ -2343,6 +2616,7 @@ public class GameManager {
             currentState = GameState.LOBBY;
         }
         plugin.getLogger().info("Match " + match.getMatchId() + " ended and cleaned up.");
+        if (plugin.isEnabled()) Bukkit.getScheduler().runTask(plugin, () -> plugin.getQueueManager().checkQueues());
     }
 
     /**
@@ -2362,6 +2636,31 @@ public class GameManager {
         return storedMult * 2;
     }
 
+    /** The spell behind a button in the Player Upgrades menu, or null. */
+    public static String spellInSlot(int slot) {
+        return switch (slot) {
+            case 12 -> "OVERCHARGE";
+            case 13 -> "FREEZE";
+            case 14 -> "DAMAGE_STORM";
+            case 21 -> "HASTE_RUSH";
+            case 22 -> "TOWER_EMP";
+            case 23 -> "SLOW_SHIELD";
+            default -> null;
+        };
+    }
+
+    /** How often a player can cast each spell in one match; 0 means no limit. */
+    private int getSpellLimit() {
+        return plugin.getConfig().getInt("spells.uses-per-match");
+    }
+
+    /** How often the player can still cast this spell in their match. */
+    public int getSpellUsesLeft(UUID uuid, String spell) {
+        Match match = playerToMatch.get(uuid);
+        if (getSpellLimit() <= 0 || match == null) return Integer.MAX_VALUE;
+        return Math.max(0, getSpellLimit() - match.getSpellsCast().getOrDefault(uuid, Collections.emptyMap()).getOrDefault(spell, 0));
+    }
+
     /** Records that the player just paid {@code cost} for this spell at the given multiplier, for dynamic pricing. */
     public void recordSpellCast(UUID uuid, String spellType, int multiplier, int cost) {
         String spell = spellType.toUpperCase();
@@ -2369,6 +2668,8 @@ public class GameManager {
         lastSpellCast.computeIfAbsent(uuid, k -> new HashMap<>()).put(spell, now);
         spellCostMultiplier.computeIfAbsent(uuid, k -> new HashMap<>()).put(spell, multiplier);
         lastAnySpellCast.put(uuid, now);
+        Match match = playerToMatch.get(uuid);
+        if (match != null) match.getSpellsCast().computeIfAbsent(uuid, k -> new HashMap<>()).merge(spell, 1, Integer::sum);
         logPlayerAction(uuid, "spell_cast", "spell", spell.toLowerCase(), "gold_cost", cost);
     }
 
@@ -2514,7 +2815,7 @@ public class GameManager {
         // Alert players on that track
         for (Player player : Bukkit.getOnlinePlayers()) {
             String pArena = getPlayerArena(player.getUniqueId());
-            if (arena.equals(pArena)) {
+            if (playerToMatch.containsKey(player.getUniqueId()) && arena.equals(pArena)) {
                 player.sendMessage(ChatColor.RED + "⚡ Your " + targetTower.getType().getDisplayName() + " at " + targetTower.getPlotId() + " has been disabled by an EMP for " + durationSeconds + " seconds! ⚡");
                 player.playSound(player.getLocation(), Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 0.8f, 0.8f);
             }
@@ -2556,6 +2857,10 @@ public class GameManager {
         }
         if (getPlayerMatch(target.getUniqueId()) != null || getPlayerMatch(pendingChallenger) != null) {
             target.sendMessage(ChatColor.RED + "You or the challenger are already in a match!");
+            return;
+        }
+        if (!plugin.getQueueManager().canStart()) {
+            target.sendMessage(ChatColor.RED + "Another match is being played. Try again when it's over.");
             return;
         }
 
@@ -3018,6 +3323,20 @@ public class GameManager {
         shieldLore.add(ChatColor.RED + "Click to cast on OPPONENT'S track!");
         gui.setItem(23, createCustomGUIItem(Material.LAPIS_BLOCK, ChatColor.BLUE + "" + ChatColor.BOLD + "Sabotage: Slow Shield", shieldLore));
 
+        // Every spell button shows how many casts are left this match.
+        for (int slot = 12; slot <= 23 && getSpellLimit() > 0; slot++) {
+            String spell = spellInSlot(slot);
+            if (spell == null) continue;
+            org.bukkit.inventory.ItemStack button = gui.getItem(slot);
+            org.bukkit.inventory.meta.ItemMeta meta = button.getItemMeta();
+            java.util.List<String> lore = new java.util.ArrayList<>(meta.getLore());
+            int left = Math.min(getSpellLimit(), getSpellUsesLeft(uuid, spell));
+            lore.add((left > 0 ? ChatColor.GREEN : ChatColor.RED) + "Uses left this match: " + left + "/" + getSpellLimit());
+            meta.setLore(lore);
+            button.setItemMeta(meta);
+            gui.setItem(slot, button);
+        }
+
         // Stats Display (Slot 49)
         java.util.List<String> statLore = new java.util.ArrayList<>();
         statLore.add(ChatColor.GOLD + "Gold: " + ChatColor.YELLOW + "$" + getGold(uuid));
@@ -3026,6 +3345,30 @@ public class GameManager {
 
         // Back to spawner GUI (Slot 45)
         gui.setItem(45, createGUIItem(Material.ARROW, ChatColor.GRAY + "Back to Spawner GUI"));
+
+        gui.setItem(53, createCustomGUIItem(Material.TNT, ChatColor.RED + "" + ChatColor.BOLD + "Sell All Towers", java.util.List.of(
+                ChatColor.GRAY + "Sells every tower you placed for",
+                ChatColor.GRAY + "half of what you paid for it.",
+                ChatColor.GRAY + "Withered towers must be repaired first.",
+                "",
+                ChatColor.YELLOW + "Click, then confirm.")));
+
+        // Vote to start Armageddon early (multiplayer only)
+        Match voteMatch = playerToMatch.get(uuid);
+        if (voteMatch != null && !voteMatch.getMapData().isSinglePlayer() && !voteMatch.isArmageddonActive()) {
+            java.util.List<String> voteLore = new java.util.ArrayList<>();
+            voteLore.add(ChatColor.GRAY + (isArmageddonAutomatic()
+                    ? "Start Armageddon now instead of at " + armageddonMinutes() + " minutes."
+                    : "Armageddon only starts if players vote for it."));
+            voteLore.add(ChatColor.GRAY + "Needs more than half of the players,");
+            voteLore.add(ChatColor.GRAY + "with at least one from each team.");
+            voteLore.add("");
+            voteLore.add(ChatColor.YELLOW + "Votes: " + ChatColor.WHITE + voteMatch.getArmageddonVotes().size() + "/" + armageddonVotesNeeded(voteMatch));
+            voteLore.add(voteMatch.getArmageddonVotes().contains(uuid)
+                    ? ChatColor.RED + "Click to take back your vote." : ChatColor.GREEN + "Click to vote!");
+            gui.setItem(40, createCustomGUIItem(Material.WITHER_SKELETON_SKULL,
+                    ChatColor.DARK_RED + "" + ChatColor.BOLD + "Vote for Armageddon", voteLore));
+        }
 
         player.openInventory(gui);
     }
@@ -3291,8 +3634,15 @@ public class GameManager {
                     ChatColor.RED, ChatColor.RED + "" + ChatColor.BOLD + "[RED] " + ChatColor.RESET);
 
             for (UUID id : match.getPlayers()) {
-                Player p = Bukkit.getPlayer(id);
-                if (p == null) continue;
+                Player p = playerIn(match, id);
+                if (p == null) { // left the match early
+                    String name = Bukkit.getOfflinePlayer(id).getName();
+                    if (name != null) {
+                        blue.removeEntry(name);
+                        red.removeEntry(name);
+                    }
+                    continue;
+                }
                 String arena = match.getPlayerArenas().getOrDefault(id, "1");
                 org.bukkit.scoreboard.Team team = "1".equals(arena) ? blue : red;
                 // addEntry moves the player off any other team on this board, so a re-assigned

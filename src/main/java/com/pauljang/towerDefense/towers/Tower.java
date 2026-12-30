@@ -18,6 +18,7 @@ public class Tower {
     private long disabledUntil = 0;
     // True when this tower was permanently disabled by an Armageddon Wither (distinct display from EMP).
     private boolean armageddonDisabled = false;
+    private long witherProtectedUntil = 0L;
     private org.bukkit.entity.LivingEntity spawnedGolem = null;
     private org.bukkit.entity.HappyGhast spawnedGhast = null;
     private boolean autopilot = true;
@@ -36,6 +37,8 @@ public class Tower {
     // Direct references to the spawned Dripstone hazard displays so the ticker never has to scan
     // the world (getNearbyEntities) to find them.
     private final java.util.List<org.bukkit.entity.BlockDisplay> hazardDisplays = new java.util.ArrayList<>();
+    // Mobs that are part of the tower's design, such as the Gambling Tower's villager
+    private final java.util.List<org.bukkit.entity.Entity> decorations = new java.util.ArrayList<>();
 
     public Tower(String plotId, Location centerLocation, TowerType type) {
         this.plotId = plotId;
@@ -46,6 +49,11 @@ public class Tower {
     public long getDisabledUntil() { return disabledUntil; }
     public void setDisabledUntil(long disabledUntil) { this.disabledUntil = disabledUntil; }
     public boolean isDisabled() { return com.pauljang.towerDefense.core.GameClock.now() < disabledUntil; }
+
+    /** A repaired tower can't be disabled by the Wither again until this tick. */
+    public void setWitherProtectedUntil(long tick) { this.witherProtectedUntil = tick; }
+    public long getWitherProtectedUntil() { return witherProtectedUntil; }
+    public boolean isWitherProtected() { return com.pauljang.towerDefense.core.GameClock.now() < witherProtectedUntil; }
 
     public boolean isArmageddonDisabled() { return armageddonDisabled; }
     public void setArmageddonDisabled(boolean armageddonDisabled) { this.armageddonDisabled = armageddonDisabled; }
@@ -181,4 +189,5 @@ public class Tower {
     public java.util.List<org.bukkit.entity.Bee> getSpawnedBees() { return spawnedBees; }
     public java.util.List<ArmorStand> getLandmines() { return landmines; }
     public java.util.List<org.bukkit.entity.BlockDisplay> getHazardDisplays() { return hazardDisplays; }
+    public java.util.List<org.bukkit.entity.Entity> getDecorations() { return decorations; }
 }

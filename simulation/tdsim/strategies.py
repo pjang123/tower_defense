@@ -147,7 +147,7 @@ def works_on(tower, path, tower_text, mob_text):
     if only and only.group(1).lower() != tower:
         return 0
     deflects = re.search(r"Deflects all shots from (.*) Towers", mob_text)
-    if deflects and (path or tower) in deflects.group(1).lower().split(" and "):
+    if deflects and tower in deflects.group(1).lower().split(" and "):
         return 0
     exempt = re.search(r"\((\w+)s immune\)", tower_text)
     if exempt and exempt.group(1).upper() in mob_text.split("\n")[0]:
@@ -206,6 +206,7 @@ class ScriptedPlayer:
         self.attack_gold = 0.0  # the part of our gold set aside for attacking
         self.last_gold = 0
         self.last_spell = -999
+        self.spells = Counter()  # how often it cast each spell; the menu allows 3 of each per match
         self.last_move = -999
         self.danger = 0
         self.rejected = Counter()  # moves the game refused, to spot mistakes in the bots
@@ -389,9 +390,11 @@ class ScriptedPlayer:
     def cast(self, view, danger, actions):
         """A defensive spell when mobs get close and there is gold left after building, at most every 20 seconds."""
         spare = self.gold - self.attack_gold
-        if danger > self.plan["spell_danger"] and spare > self.plan["spell_spare"] and view["seconds"] - self.last_spell >= 20:
+        ready = [s for s in (("freeze", 200), ("damage_storm", 300), ("overcharge", 250)) if self.spells[s[0]] < 3]
+        if ready and danger > self.plan["spell_danger"] and spare > self.plan["spell_spare"] and view["seconds"] - self.last_spell >= 20:
             self.last_spell = view["seconds"]
-            spell, cost = self.rng.choice([("freeze", 200), ("damage_storm", 300), ("overcharge", 250)])
+            spell, cost = self.rng.choice(ready)
+            self.spells[spell] += 1
             actions.append({"do": "spell", "name": spell})
             self.gold -= cost
 
@@ -564,8 +567,11 @@ class ScriptedPlayer:
             self.counters[f"sent {mob} {tier}"] += count
         actions.append({"do": "queue", "mob": mob, "tier": tier, "count": count})
         actions.append({"do": "send"})
-        if count * cost >= 1500 and self.gold - self.attack_gold > 600:
-            actions.append({"do": "spell", "name": self.rng.choice(["haste_rush", "tower_emp", "slow_shield"])})
+        ready = [s for s in ("haste_rush", "tower_emp", "slow_shield") if self.spells[s] < 3]
+        if ready and count * cost >= 1500 and self.gold - self.attack_gold > 600:
+            spell = self.rng.choice(ready)
+            self.spells[spell] += 1
+            actions.append({"do": "spell", "name": spell})
             self.gold -= 250
         self.gold -= count * cost
         self.attack_gold -= count * cost

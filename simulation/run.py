@@ -24,7 +24,7 @@ from pathlib import Path
 
 from tdsim import ai_player, balance, coach, compare, fair, lab, learn, page, report, servers, values
 from tdsim.pool import Pool
-from tdsim.strategies import PARTS, ScriptedPlayer, Strategy, random_strategy
+from tdsim.strategies import MOBS, PARTS, ScriptedPlayer, Strategy, random_strategy
 
 MAPS = ["mp_map1_classic", "mp_map2_classic2"]
 
@@ -206,6 +206,7 @@ def main():
     c.add_argument("--seed", type=int, default=1)
     c = commands.add_parser("towers")
     c.add_argument("--only", nargs="*", help="names of the towers to measure; all if left out")
+    c.add_argument("--mob", default="zombie", choices=MOBS, help="the mob that walks past them")
     c.add_argument("--workers", type=int, default=2)
     c.add_argument("--max-match-minutes", type=float, default=6)
     c = commands.add_parser("watch")

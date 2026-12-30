@@ -49,7 +49,7 @@ ACTIONS = {
     "send": ("Send the mobs you queued.", {}),
     "unlock": ("Unlock a mob tier with XP.", {"mob": TEXT, "tier": NUMBER}),
     "buy": ("Buy the next level with XP. gold_gen gives more gold per second. The menus show the costs.", {"name": {"type": "string", "enum": ["gold_gen", "sword", "bow"]}}),
-    "spell": ("Cast with gold. On your lane: freeze 200, overcharge (faster towers) 250, damage_storm 300. "
+    "spell": ("Cast with gold, each at most 3 times per match. On your lane: freeze 200, overcharge (faster towers) 250, damage_storm 300. "
               "On the enemy: slow_shield 150, haste_rush 200, tower_emp 250.",
               {"name": {"type": "string", "enum": ["freeze", "overcharge", "damage_storm", "slow_shield", "haste_rush", "tower_emp"]}}),
     "weapon": ("Choose the weapon you fight with.", {"name": {"type": "string", "enum": ["sword", "bow"]}}),

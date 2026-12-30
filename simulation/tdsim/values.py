@@ -16,6 +16,7 @@ A set of values is a dict. Everything except castle_health and kill_gold multipl
                               and "turret:gatling@4" only its level 4, on top of that
                               Ice, Prismarine and Chorus do no damage, so there tower_power scales how long
                               they freeze or slow and how far they teleport
+  barrel_gold                 gold in the barrels of a Gold Tower path; "high_roller@4" covers only its level 4, on top of that
   mob_price, mob_power        one mob's price and health; "spider@4" covers only tier 4, on top of that
 """
 import json
@@ -27,7 +28,7 @@ from . import servers
 
 ORIGINAL = {"castle_health": 1000, "tower_damage": 1.0, "mob_health": 1.0, "mob_damage": 1.0, "sword_damage": 1.0, "bow_damage": 1.0,
             "late_income": 1.0, "kill_gold": 20, "armageddon_growth": 0, "skull_doubling": 0, "repair_percent": 0,
-            "unlock_cost": 1.0, "income_cost": 1.0, "weapon_cost": 1.0, "tower_price": {}, "tower_power": {}, "mob_price": {}, "mob_power": {}}
+            "unlock_cost": 1.0, "income_cost": 1.0, "weapon_cost": 1.0, "tower_price": {}, "tower_power": {}, "barrel_gold": {}, "mob_price": {}, "mob_power": {}}
 RESOURCES = servers.REPO / "src" / "main" / "resources"
 MOB_FILE = servers.REPO / "docker" / "match-server" / "mob_upgrades_polymorphic.csv"
 GAME_FILES = [RESOURCES / "config.yml", RESOURCES / "towers.yaml", MOB_FILE]  # where the game's numbers live
@@ -120,6 +121,11 @@ def towers(text, values):
                 new = round(float(m[3]) * factor, 2)
             if factor != 1:
                 lines[i] = f"{m[1]}{m[2]}: {new}{m[4]}"
+        elif path and (m := re.match(r"(\s+)gold_per_barrel: (\d+)(\s*)$", line)):
+            gold = values.get("barrel_gold", {})
+            factor = gold.get(path, 1) * gold.get(f"{path}@{level}", 1)
+            if factor != 1:
+                lines[i] = f"{m[1]}gold_per_barrel: {5 * round(int(m[2]) * factor / 5)}{m[3]}"
         elif m := re.match(r"(\s+)(freeze_duration|slowness_duration|teleport_back): ([\d.]+)(\s*)$", line):
             factor = values["tower_power"].get(tower, 1) * values["tower_power"].get(f"{tower}@{level}", 1)
             if factor != 1:

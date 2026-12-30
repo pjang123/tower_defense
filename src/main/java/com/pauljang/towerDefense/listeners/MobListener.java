@@ -378,35 +378,15 @@ public class MobListener implements Listener {
             String mobArena = entity.getPersistentDataContainer().get(TDKeys.ARENA, PersistentDataType.STRING);
             if (mobArena == null) mobArena = "1";
 
-            // Award bounty gold only to active players on that track
-            NamespacedKey rewardKey = TDKeys.GOLD_REWARD;
-            if (entity.getPersistentDataContainer().has(rewardKey, PersistentDataType.INTEGER)) {
-                int reward = entity.getPersistentDataContainer().get(rewardKey, PersistentDataType.INTEGER);
-                for (org.bukkit.entity.Player player : org.bukkit.Bukkit.getOnlinePlayers()) {
-                    if (plugin.getGameManager().getPlayerArena(player.getUniqueId()).equals(mobArena)) {
-                        plugin.getGameManager().addGold(player.getUniqueId(), reward, false);
-                        // Credit the defender(s) of this track with the kill (end-of-game stats).
-                        plugin.getGameManager().recordMobKilled(player.getUniqueId());
-                    }
-                }
-            }
-
-            // Award experience. In multiplayer the XP goes to the player who sent the mob (on the
-            // opposite track). Single player has no opponent, so the defender on this track earns the
-            // XP for each kill instead.
-            NamespacedKey xpRewardKey = TDKeys.XP_REWARD;
-            if (entity.getPersistentDataContainer().has(xpRewardKey, PersistentDataType.INTEGER)) {
-                int xpReward = entity.getPersistentDataContainer().get(xpRewardKey, PersistentDataType.INTEGER);
-                String senderArena = mobArena.equals("1") ? "2" : "1";
-                for (org.bukkit.entity.Player player : org.bukkit.Bukkit.getOnlinePlayers()) {
-                    com.pauljang.towerDefense.core.Match playerMatch =
-                            plugin.getGameManager().getPlayerMatch(player.getUniqueId());
-                    boolean singlePlayer = playerMatch != null && playerMatch.getMapData().isSinglePlayer();
-                    String rewardArena = singlePlayer ? mobArena : senderArena;
-                    if (plugin.getGameManager().getPlayerArena(player.getUniqueId()).equals(rewardArena)) {
-                        plugin.getGameManager().addExp(player.getUniqueId(), xpReward);
-                    }
-                }
+            // Pay the defenders in gold and the sender in EXP
+            com.pauljang.towerDefense.core.Match killMatch = plugin.getGameManager().getMatchIn(entity.getWorld());
+            if (killMatch != null) {
+                var data = entity.getPersistentDataContainer();
+                String sender = data.get(TDKeys.SENDER, PersistentDataType.STRING);
+                plugin.getGameManager().rewardKill(killMatch, mobArena,
+                        data.getOrDefault(TDKeys.GOLD_REWARD, PersistentDataType.INTEGER, 0),
+                        data.getOrDefault(TDKeys.XP_REWARD, PersistentDataType.INTEGER, 0),
+                        sender == null ? null : java.util.UUID.fromString(sender));
             }
 
             // Tier 5 Charged Creeper: its supercharged death blast EMPs nearby towers on its own track
@@ -629,11 +609,10 @@ public class MobListener implements Listener {
             if (slot == 11) {
                 // Single Player queue
                 player.closeInventory();
-                plugin.getQueueManager().toggleQueue(player, true);
-            } else if (slot == 15) {
-                // Multiplayer queue
+                plugin.getQueueManager().toggleSinglePlayerQueue(player);
+            } else if (plugin.getQueueManager().getMultiplayerSlots().get(slot) instanceof Integer players) {
                 player.closeInventory();
-                plugin.getQueueManager().toggleQueue(player, false);
+                plugin.getQueueManager().toggleMultiplayerQueue(player, players);
             }
             return;
         }
@@ -648,6 +627,7 @@ public class MobListener implements Listener {
             com.pauljang.towerDefense.core.QueueManager.VotingSession session =
                 plugin.getQueueManager().getSession(player.getUniqueId());
             if (session != null) {
+                if (session.pickTeam(player, slot)) return;
                 int mapIndex = session.slotToOption(slot);
                 if (mapIndex >= 0) {
                     session.castVote(player.getUniqueId(), mapIndex);
@@ -885,12 +865,7 @@ public class MobListener implements Listener {
                     plotSize = Math.max(plotWidth, plotLength);
                 }
 
-                boolean is5x5Tower = (type == com.pauljang.towerDefense.towers.TowerType.GOLEM ||
-                                     type == com.pauljang.towerDefense.towers.TowerType.HAPPY_GHAST ||
-                                     type == com.pauljang.towerDefense.towers.TowerType.TURRET ||
-                                     type == com.pauljang.towerDefense.towers.TowerType.BOMBARDIER ||
-                                     type == com.pauljang.towerDefense.towers.TowerType.THUNDER ||
-                                     type == com.pauljang.towerDefense.towers.TowerType.BEEHIVE);
+                boolean is5x5Tower = com.pauljang.towerDefense.towers.TowerManager.needsBigPlot(type);
                 if (is5x5Tower && plotSize < 5) {
                     player.sendMessage(org.bukkit.ChatColor.RED + "You cannot place a 5x5 tower (" + type.getDisplayName() + ") on a 3x3 plot!");
                     player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
@@ -989,7 +964,7 @@ public class MobListener implements Listener {
                         plugin.getGameManager().logPlayerAction(player.getUniqueId(), "tower_reenable",
                                 "plot", plotId, "gold_cost", goldCost);
                         player.closeInventory();
-                        player.sendMessage(org.bukkit.ChatColor.GREEN + "Tower re-enabled for " + goldCost + " Gold!");
+                        player.sendMessage(org.bukkit.ChatColor.GREEN + "Tower re-enabled for " + goldCost + " Gold!" + plugin.getTowerManager().describeWitherProtection(tower));
                         player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
                     } else {
                         player.sendMessage(org.bukkit.ChatColor.RED + "Not enough Gold! Requires " + goldCost + " Gold.");
@@ -1001,7 +976,7 @@ public class MobListener implements Listener {
                         plugin.getGameManager().logPlayerAction(player.getUniqueId(), "tower_reenable",
                                 "plot", plotId, "xp_cost", xpCost);
                         player.closeInventory();
-                        player.sendMessage(org.bukkit.ChatColor.GREEN + "Tower re-enabled for " + xpCost + " TD XP!");
+                        player.sendMessage(org.bukkit.ChatColor.GREEN + "Tower re-enabled for " + xpCost + " TD XP!" + plugin.getTowerManager().describeWitherProtection(tower));
                         player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
                     } else {
                         player.sendMessage(org.bukkit.ChatColor.RED + "Not enough TD XP! Requires " + xpCost + " XP.");
@@ -1086,16 +1061,29 @@ public class MobListener implements Listener {
                     plugin.getTowerManager().openManageTowerGUI(player, plotId);
                 }
                 case 40 -> { // Destroy Tower
-                    int refund = tower.getTotalValue() / 2;
-                    plugin.getTowerManager().removeTower(plotId);
-                    plugin.getGameManager().addGold(player.getUniqueId(), refund, false);
-                    plugin.getGameManager().logPlayerAction(player.getUniqueId(), "tower_sell",
-                            "plot", plotId, "tower", tower.getType().name().toLowerCase(), "path", tower.getPathId(),
-                            "level", tower.getLevel(), "gold_refund", refund);
+                    // Teammates may upgrade and repair each other's towers, but not sell them.
+                    java.util.UUID owner = tower.getOwnerId();
+                    if (owner != null && !owner.equals(player.getUniqueId())
+                            && plugin.getGameManager().getPlayerMatch(owner) == plugin.getGameManager().getPlayerMatch(player.getUniqueId())) {
+                        player.sendMessage(org.bukkit.ChatColor.RED + "Only the player who placed this tower can destroy it!");
+                        player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
+                        return;
+                    }
+                    int refund = plugin.getTowerManager().sellTower(player, tower);
                     player.closeInventory();
                     player.sendMessage(org.bukkit.ChatColor.RED + "Demolished Tower on plot " + plotId + "! Refunded " + refund + " Gold.");
                     player.playSound(player.getLocation(), org.bukkit.Sound.BLOCK_ANVIL_BREAK, 0.8f, 1.0f);
                 }
+            }
+        } else if (menuType == MenuType.CONFIRM_SELL_ALL) {
+            event.setCancelled(true);
+            if (!(event.getWhoClicked() instanceof org.bukkit.entity.Player player)) return;
+            int slot = event.getRawSlot();
+            if (slot != 11 && slot != 15) return;
+            player.closeInventory();
+            com.pauljang.towerDefense.core.Match match = plugin.getGameManager().getPlayerMatch(player.getUniqueId());
+            if (slot == 11 && match != null && match.getCurrentState() == com.pauljang.towerDefense.core.GameState.ACTIVE) {
+                plugin.getTowerManager().sellAllTowers(player);
             }
         } else if (menuType == MenuType.PLAYER_UPGRADES) {
             event.setCancelled(true);
@@ -1108,7 +1096,13 @@ public class MobListener implements Listener {
             com.pauljang.towerDefense.core.GameManager gm = plugin.getGameManager();
 
             // Global 0.5s anti-spam cooldown across all spell/sabotage slots.
-            boolean isSpellSlot = (slot == 12 || slot == 13 || slot == 14 || slot == 21 || slot == 22 || slot == 23);
+            String spellClicked = com.pauljang.towerDefense.core.GameManager.spellInSlot(slot);
+            boolean isSpellSlot = spellClicked != null;
+            if (isSpellSlot && gm.getSpellUsesLeft(uuid, spellClicked) <= 0) {
+                player.sendMessage(org.bukkit.ChatColor.RED + "You have used up this spell for this match!");
+                player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
+                return;
+            }
             if (isSpellSlot && gm.isGlobalSpellOnCooldown(uuid)) {
                 player.sendMessage(org.bukkit.ChatColor.RED + "Slow down! Wait a moment before casting another spell.");
                 player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
@@ -1134,6 +1128,16 @@ public class MobListener implements Listener {
                         player.sendMessage(org.bukkit.ChatColor.RED + "Not enough TD EXP! Requires " + cost + " EXP.");
                         player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
                     }
+                }
+                case 53 -> { // Sell all towers (asks first)
+                    plugin.getTowerManager().openSellAllGUI(player);
+                    return;
+                }
+                case 40 -> { // Vote for Armageddon
+                    if (clickedItem.getType() != org.bukkit.Material.WITHER_SKELETON_SKULL) return;
+                    player.closeInventory();
+                    gm.toggleArmageddonVote(player);
+                    return;
                 }
                 case 10 -> { // Sword Upgrade
                     gm.upgradeSword(player);
@@ -1681,6 +1685,21 @@ public class MobListener implements Listener {
         }
     }
 
+    /** A click on a mob that is part of a tower's design, such as the Gambling Tower's villager, counts as a click on the tower. */
+    @EventHandler
+    public void onTowerDecorationClick(org.bukkit.event.player.PlayerInteractEntityEvent event) {
+        for (com.pauljang.towerDefense.towers.Tower tower : plugin.getTowerManager().getPlacedTowers().values()) {
+            if (!tower.getDecorations().contains(event.getRightClicked())) continue;
+            event.setCancelled(true); // no trading
+            if (event.getHand() != org.bukkit.inventory.EquipmentSlot.HAND) return; // ignore off-hand duplicate
+            org.bukkit.entity.Player player = event.getPlayer();
+            if (plugin.getPlotConfigManager().getPlotArena(tower.getPlotId()).equals(plugin.getGameManager().getPlayerArena(player.getUniqueId()))) {
+                plugin.getTowerManager().openManageTowerGUI(player, tower.getPlotId());
+            }
+            return;
+        }
+    }
+
     @EventHandler
     public void onPlayerRideGhast(org.bukkit.event.player.PlayerInteractEntityEvent event) {
         org.bukkit.entity.Entity clicked = event.getRightClicked();
@@ -1819,19 +1838,7 @@ public class MobListener implements Listener {
                 if (!metadata.isEmpty()) {
                     org.bukkit.metadata.MetadataValue val = metadata.get(0);
                     if (val.value() instanceof com.pauljang.towerDefense.towers.Tower tower) {
-                        Location impactLoc = fireball.getLocation();
-                        String towerArena = plugin.getPlotConfigManager().getPlotArena(tower.getPlotId());
-                        double damage = tower.getDamage();
-                        
-                        // Spawn custom explosion effect (non-destructive)
-                        impactLoc.getWorld().spawnParticle(org.bukkit.Particle.EXPLOSION_EMITTER, impactLoc, 1);
-                        impactLoc.getWorld().playSound(impactLoc, org.bukkit.Sound.ENTITY_GENERIC_EXPLODE, 1.0f, 1.0f);
-                        
-                        // Damage mobs in 5.0 block radius
-                        java.util.List<org.bukkit.entity.Mob> targets = plugin.getTowerManager().getMobsInRadius(impactLoc, 5.0, towerArena);
-                        for (org.bukkit.entity.Mob mob : targets) {
-                            mob.damage(damage);
-                        }
+                        plugin.getTowerManager().explodeFireball(tower, fireball);
                     }
                 }
             }

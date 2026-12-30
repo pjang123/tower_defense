@@ -146,7 +146,21 @@ public class TowerManager {
             
             Location placementLoc = center.clone().subtract(sizeX / 2, 0, sizeZ / 2).add(0, 1, 0);
             try {
-                structure.place(placementLoc, false, StructureRotation.NONE, Mirror.NONE, 0, 1.0f, new Random());
+                structure.place(placementLoc, true, StructureRotation.NONE, Mirror.NONE, 0, 1.0f, new Random(),
+                        java.util.List.of(), java.util.List.of((region, x, y, z, entity, allowed) -> {
+                            // Mobs saved with the design are only there for show.
+                            entity.setInvulnerable(true);
+                            entity.setSilent(true);
+                            entity.setGravity(false);
+                            if (entity instanceof org.bukkit.entity.LivingEntity living) {
+                                living.setAI(false);
+                                living.setCollidable(false);
+                                living.setRemoveWhenFarAway(false);
+                            }
+                            entity.getPersistentDataContainer().set(TDKeys.TOWER_PET, org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
+                            tower.getDecorations().add(entity);
+                            return true;
+                        }));
             } catch (Exception e) {
                 plugin.getLogger().severe("Failed to place structure " + type.name() + " (Level " + level + "): " + e.getMessage());
                 e.printStackTrace();
@@ -374,6 +388,8 @@ public class TowerManager {
     }
 
     private void clearTowerBlocks(Tower tower) {
+        tower.getDecorations().forEach(org.bukkit.entity.Entity::remove);
+        tower.getDecorations().clear();
         Location center = tower.getCenterLocation();
         if (tower.getStructureSize() != null) {
             BlockVector size = tower.getStructureSize();
@@ -588,7 +604,7 @@ public class TowerManager {
                         java.util.List<ArmorStand> empStands = tower.getHolograms();
                         if (!empStands.isEmpty() && empStands.get(0) != null && empStands.get(0).isValid()) {
                             if (witherDisabled) {
-                                empStands.get(0).setCustomName(ChatColor.DARK_GRAY + "" + ChatColor.MAGIC + "::: " + ChatColor.BLACK + ChatColor.BOLD + "[WITHERED] " + ChatColor.DARK_GRAY + ChatColor.MAGIC + ":::");
+                                empStands.get(0).setCustomName(ChatColor.WHITE + "" + ChatColor.MAGIC + "::: " + ChatColor.YELLOW + ChatColor.BOLD + "[WITHERED] " + ChatColor.WHITE + ChatColor.MAGIC + ":::");
                             } else {
                                 empStands.get(0).setCustomName(ChatColor.RED + "" + ChatColor.MAGIC + "||| " + ChatColor.RED + ChatColor.BOLD + "[DISABLED EMP] " + ChatColor.RED + ChatColor.MAGIC + "|||");
                             }
@@ -674,7 +690,7 @@ public class TowerManager {
 
                             // 1. Target Mobs inside the range radius
                             for (Mob candidate : getMobsInRadius(tower.getCenterLocation(), tower.getRange(), golemArena)) {
-                                double dSq = candidate.getLocation().distanceSquared(golem.getLocation());
+                                double dSq = reachSquared(candidate, golem.getLocation());
                                 if (dSq < nearestDistSq) {
                                     nearestDistSq = dSq;
                                     nearestTrackMob = candidate;
@@ -683,8 +699,10 @@ public class TowerManager {
 
                             if (nearestTrackMob != null) {
                                 // Double check the target hasn't wandered completely outside tower's maximum range radius
-                                if (nearestTrackMob.getLocation().distanceSquared(tower.getCenterLocation()) <= maxRangeSq) {
-                                    golemMob.getPathfinder().moveTo(nearestTrackMob.getLocation(), 1.25);
+                                if (reachSquared(nearestTrackMob, tower.getCenterLocation()) <= maxRangeSq) {
+                                    Location chase = nearestTrackMob.getLocation();
+                                    if (isBreeze(nearestTrackMob)) chase.setY(golem.getLocation().getY()); // walk below it
+                                    golemMob.getPathfinder().moveTo(chase, 1.25);
                                     golemMob.setTarget(nearestTrackMob);
                                 } else {
                                     nearestTrackMob = null; // Target is too far outside radius bounds, go to idle wander instead
@@ -814,7 +832,8 @@ public class TowerManager {
             java.util.List<Mob> hit = getMobsInRadius(loc.clone().add(0, 1.0, 0), 1.5, arena);
             // Ground hazard: ignore flying mobs (they hover ~5 blocks up) while still tagging short
             // ground mobs. getMobsInRadius is cylindrical, so filter out anything above the tile plane.
-            hit.removeIf(m -> Math.abs(m.getLocation().getY() - loc.getY()) > 3.0);
+            // Breezes are the exception: they are only immune to projectiles.
+            hit.removeIf(m -> !isBreeze(m) && Math.abs(m.getLocation().getY() - loc.getY()) > 3.0);
             if (!hit.isEmpty()) {
                 org.bukkit.NamespacedKey vulnKey = new org.bukkit.NamespacedKey(plugin, "td_vulnerable_until");
                 long until = GameClock.now() + GameClock.seconds(4);
@@ -890,7 +909,8 @@ public class TowerManager {
             // getMobsInRadius is cylindrical (Y-agnostic) so towers can reach hovering mobs, but a
             // ground trap must not. Flying mobs hover ~5 blocks up, so drop anything well above the
             // mine's plane; ground mobs (even short ones like silverfish) stay within the band.
-            hit.removeIf(m -> Math.abs(m.getLocation().getY() - trigger.getY()) > 3.0);
+            // Breezes are the exception: they are only immune to projectiles.
+            hit.removeIf(m -> !isBreeze(m) && Math.abs(m.getLocation().getY() - trigger.getY()) > 3.0);
             if (!hit.isEmpty()) {
                 trigger.getWorld().spawnParticle(org.bukkit.Particle.EXPLOSION_EMITTER, trigger, 1);
                 // Cap explosion sounds to one per tick per tower: a whole wave tripping mines in the
@@ -1125,11 +1145,13 @@ public class TowerManager {
                 continue;
             }
 
-            double distSq = mob.getLocation().distanceSquared(towerLoc);
+            // Archers and Turrets can't hurt a Breeze, so they get no extra reach to waste shots on it.
+            boolean shootsArrows = tower.getType() == TowerType.ARCHER || tower.getType() == TowerType.TURRET;
+            double distSq = shootsArrows ? mob.getLocation().distanceSquared(towerLoc) : reachSquared(mob, towerLoc);
             if (distSq <= rangeSquared) {
                 if (tower.getType() == TowerType.GOLEM) {
                     org.bukkit.entity.LivingEntity golem = tower.getSpawnedGolem();
-                    if (golem == null || !golem.isValid() || mob.getLocation().distanceSquared(golem.getLocation()) > 3.0 * 3.0) {
+                    if (golem == null || !golem.isValid() || reachSquared(mob, golem.getLocation()) > 3.0 * 3.0) {
                         continue;
                     }
                 }
@@ -1647,6 +1669,8 @@ public class TowerManager {
                 java.util.List<Mob> targets = getAllMobsInRadius(tower.getCenterLocation(), range, towerArena);
                 org.bukkit.NamespacedKey fireDmgKey = TDKeys.FIRE_DAMAGE;
                 for (Mob mob : targets) {
+                    // Immune mobs take no fire damage, so they shouldn't look like they're burning either.
+                    if (mob.getPersistentDataContainer().has(TDKeys.FIRE_IMMUNE, org.bukkit.persistence.PersistentDataType.BYTE)) continue;
                     mob.setFireTicks(fireTicks);
                     mob.getPersistentDataContainer().set(fireDmgKey, org.bukkit.persistence.PersistentDataType.DOUBLE, damage);
                 }
@@ -1767,6 +1791,22 @@ public class TowerManager {
                         fb.setMetadata("td_happy_fireball", new org.bukkit.metadata.FixedMetadataValue(plugin, tower));
                     });
                     ghast.getWorld().playSound(ghast.getLocation(), Sound.ENTITY_GHAST_SHOOT, 1.0f, 1.0f);
+                    if (isBreeze(target)) {
+                        // A shot that misses a ground mob still lands next to it, but it flies past a Breeze in the
+                        // air. So this one explodes as soon as it has flown far enough.
+                        double distance = spawnLoc.distance(target.getEyeLocation());
+                        new BukkitRunnable() {
+                            @Override
+                            public void run() {
+                                if (!fireball.isValid()) {
+                                    cancel();
+                                } else if (fireball.getLocation().distance(spawnLoc) >= distance) {
+                                    cancel();
+                                    explodeFireball(tower, fireball);
+                                }
+                            }
+                        }.runTaskTimer(plugin, 1L, 1L);
+                    }
                 }
             }
             case REDSTONE -> {
@@ -2034,6 +2074,28 @@ public class TowerManager {
         return mob.hasPotionEffect(PotionEffectType.INVISIBILITY);
     }
 
+    /** Blows up a Happy Ghast's fireball without breaking blocks. Hurts every mob within 5 blocks. */
+    public void explodeFireball(Tower tower, org.bukkit.entity.Entity fireball) {
+        Location blast = fireball.getLocation();
+        fireball.remove(); // a Breeze would send it flying on, to explode a second time
+        blast.getWorld().spawnParticle(org.bukkit.Particle.EXPLOSION_EMITTER, blast, 1);
+        blast.getWorld().playSound(blast, Sound.ENTITY_GENERIC_EXPLODE, 1.0f, 1.0f);
+        for (Mob mob : getMobsInRadius(blast, 5.0, plugin.getPlotConfigManager().getPlotArena(tower.getPlotId()))) {
+            mob.damage(tower.getDamage());
+        }
+    }
+
+    private static boolean isBreeze(Mob mob) {
+        return mob.getType() == org.bukkit.entity.EntityType.BREEZE;
+    }
+
+    /** Squared distance to a mob. Breezes hover high above the path but are only immune to projectiles, so their height doesn't count. */
+    private static double reachSquared(Mob mob, Location from) {
+        Location at = mob.getLocation();
+        if (isBreeze(mob)) at.setY(from.getY());
+        return at.distanceSquared(from);
+    }
+
     /** The mobs towers can affect. Leaves out invisible ones, which are only for Fire Towers. */
     public java.util.List<Mob> getMobsInRadius(Location center, double radius, String arena) {
         java.util.List<Mob> seen = getAllMobsInRadius(center, radius, arena);
@@ -2249,10 +2311,49 @@ public class TowerManager {
         return Math.max(15, xp);
     }
 
-    /** Brings a Wither-disabled (withered) tower back online for the rest of the match. */
+    /** " The Wither can't disable it for 3:00." for a protected tower, otherwise nothing. */
+    public String describeWitherProtection(Tower tower) {
+        return tower.isWitherProtected() ? " The Wither can't disable it for " + witherProtectionLeft(tower) + "." : "";
+    }
+
+    private static String witherProtectionLeft(Tower tower) {
+        long seconds = GameClock.toSecondsCeil(Math.max(0, tower.getWitherProtectedUntil() - GameClock.now()));
+        return String.format("%d:%02d", seconds / 60, seconds % 60);
+    }
+
+    /** Shows how long a repaired tower is still safe from the Wither, counting down while the menu is open. */
+    private void showWitherProtection(Player player, Inventory gui, Tower tower) {
+        if (!tower.isWitherProtected()) return;
+        ItemStack filler = gui.getItem(4);
+        Runnable draw = () -> gui.setItem(4, createGUIItem(Material.CLOCK,
+                ChatColor.GREEN + "Safe from the Wither: " + ChatColor.WHITE + witherProtectionLeft(tower),
+                ChatColor.GRAY + "After that, the Wither can",
+                ChatColor.GRAY + "disable this tower again."));
+        draw.run();
+        new BukkitRunnable() {
+            @Override
+            public void run() {
+                if (!gui.getViewers().contains(player)) {
+                    cancel();
+                } else if (tower.isWitherProtected()) {
+                    draw.run();
+                } else {
+                    gui.setItem(4, filler);
+                    cancel();
+                }
+            }
+        }.runTaskTimer(plugin, 10L, 10L);
+    }
+
+    public int getRepairProtectionSeconds() {
+        return plugin.getConfig().getInt("game.armageddon-repair-protection-seconds");
+    }
+
+    /** Brings a Wither-disabled (withered) tower back online and keeps the Wither off it for a while. */
     public void reenableTower(Tower tower) {
         tower.setArmageddonDisabled(false);
         tower.setDisabledUntil(0L);
+        tower.setWitherProtectedUntil(GameClock.now() + GameClock.seconds(getRepairProtectionSeconds()));
         updateHologram(tower);
         Location c = tower.getCenterLocation();
         if (c != null && c.getWorld() != null) {
@@ -2282,7 +2383,8 @@ public class TowerManager {
             wGui.setItem(13, createGUIItem(Material.WITHER_SKELETON_SKULL,
                     ChatColor.DARK_RED + "" + ChatColor.BOLD + tower.getType().getDisplayName() + " - Withered",
                     ChatColor.GRAY + "This tower was disabled by the Wither.",
-                    ChatColor.GRAY + "Pay to bring it back online."));
+                    ChatColor.GRAY + "Pay to bring it back online.",
+                    ChatColor.GRAY + "The Wither can't disable it again for " + ChatColor.GREEN + getRepairProtectionSeconds() + " seconds" + ChatColor.GRAY + "."));
             wGui.setItem(11, createGUIItem(Material.GOLD_INGOT,
                     ChatColor.GOLD + "Re-enable with Gold",
                     ChatColor.GRAY + "Cost: " + ChatColor.YELLOW + goldCost + " Gold",
@@ -2454,21 +2556,29 @@ public class TowerManager {
         gui.setItem(40, createGUIItem(
             Material.RED_WOOL,
             ChatColor.RED + "" + ChatColor.BOLD + "Destroy Tower",
-            ChatColor.GRAY + "Demolishes the tower on this plot.",
+            ChatColor.GRAY + (tower.getOwnerId() == null || tower.getOwnerId().equals(player.getUniqueId())
+                    ? "Demolishes the tower on this plot." : "Only the player who placed it can do this."),
             ChatColor.GOLD + "Refund: " + ChatColor.YELLOW + refund + " Gold"
         ));
 
         player.openInventory(gui);
+        showWitherProtection(player, gui, tower);
         player.playSound(player.getLocation(), Sound.BLOCK_CHEST_OPEN, 0.8f, 1.2f);
     }
 
     // The buy-tower content slots, and the tower placed in each by the original (hand-authored) layout.
-    // The GUI builds every tower's item at its original slot, then re-sorts them across these slots by
-    // ascending base cost; the click handler maps a clicked slot back to a type via the same sorted order.
-    // Display slots, in reading order, for the 15 buyable towers: two full-width rows of seven that span
-    // the entire inner area edge-to-edge inside the border (rows 1-2), with the 15th tower centered on
-    // row 3. The click handler resolves a clicked slot to a tower via this same array + getBuyTowerOrder().
-    private static final int[] BUY_TOWER_SLOTS = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25, 31};
+    // The GUI builds every tower's item at its original slot, then lays them out in getBuyTowerOrder();
+    // the click handler maps a clicked slot back to a type via the same order.
+    // Display slots: the nine 3x3 towers fill one row, the six 5x5 towers sit in the row below their label.
+    private static final int[] BUY_TOWER_SLOTS = {18, 19, 20, 21, 22, 23, 24, 25, 26, 37, 38, 39, 41, 42, 43};
+    /** Towers that need a 5x5 plot. All others also fit on a 3x3 plot. */
+    private static final java.util.Set<TowerType> BIG_TOWERS = java.util.EnumSet.of(TowerType.GOLEM,
+            TowerType.HAPPY_GHAST, TowerType.TURRET, TowerType.BOMBARDIER, TowerType.THUNDER, TowerType.BEEHIVE);
+
+    public static boolean needsBigPlot(TowerType type) {
+        return BIG_TOWERS.contains(type);
+    }
+
     // Source slots the openBuyTowerGUI build section writes each BUY_TOWER_ORIGINAL[i] item to before the
     // cost-sort re-lays them out. Kept separate from the display slots so the hardcoded build positions
     // don't have to change when the display layout does.
@@ -2481,7 +2591,7 @@ public class TowerManager {
     // ===================== GOLD TOWER: gold-bundle barrels =====================
     // The Gold Tower spawns barrels (BlockDisplay + Interaction) on the track; the player clicks them to
     // claim gold. Three paths: high_roller (big payout, tight despawn), syndicate (auto-collect, taxed),
-    // gambling (random 1-10000 payout or a random good/bad event). See towers.yaml.
+    // gambling (random payout or a random good/bad event). See towers.yaml.
 
     private org.bukkit.NamespacedKey barrelKey() { return new org.bukkit.NamespacedKey(plugin, "td_gold_barrel"); }
     private org.bukkit.NamespacedKey barrelPlotKey() { return new org.bukkit.NamespacedKey(plugin, "td_gold_barrel_plot"); }
@@ -2682,7 +2792,7 @@ public class TowerManager {
     }
 
     /**
-     * Gambling path payout. Rolls a single weighted table: ~70% is a gold payout (1-10000 with sharply
+     * Gambling path payout. Rolls a single weighted table: ~70% is a gold payout (see {@link #gamblingPrize}
      * decreasing odds), ~30% is a random event — a tower damage buff (good) or one of several nerfs
      * (player weakness, tower-cooldown penalty, or mobs sent to the player's own path). Stronger results
      * (jackpots, big buffs, severe nerfs, large mob waves) are deliberately rare.
@@ -2694,22 +2804,21 @@ public class TowerManager {
 
         // --- Gold payouts (0..6999) ---
         if (roll < 7000) {
-            int gold;
-            boolean jackpot = false;
-            if (roll < 3000)      gold = rng.nextInt(1, 51);        // 30.0%  small change
-            else if (roll < 4800) gold = rng.nextInt(51, 151);      // 18.0%
-            else if (roll < 5900) gold = rng.nextInt(151, 401);     // 11.0%
-            else if (roll < 6600) gold = rng.nextInt(401, 1001);    //  7.0%
-            else if (roll < 6900) gold = rng.nextInt(1001, 2501);   //  3.0%
-            else if (roll < 6980) gold = rng.nextInt(2501, 6001);   //  0.8%
-            else { gold = rng.nextInt(6001, 10001); jackpot = true; } // 0.2% JACKPOT
+            double middle = gamblingStat(tower, "gambling_middle", 500);
+            int jackpot = (int) gamblingStat(tower, "gambling_jackpot", 1_000_000);
+            int gold = gamblingPrize(middle, gamblingStat(tower, "gambling_spread", 0.35), jackpot,
+                    (int) gamblingStat(tower, "gambling_jackpot_one_in", 10_000), rng);
+            if (gold == BLACKOUT) {
+                teamBlackout(tower, player, loc);
+                return;
+            }
             awardBarrelGold(player, gold, loc, true);
-            if (jackpot) {
+            if (gold == jackpot) {
                 player.sendTitle(ChatColor.GOLD + "" + ChatColor.BOLD + "JACKPOT!",
                         ChatColor.YELLOW + "+" + gold + " gold!", 5, 50, 10);
                 player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.0f);
                 if (world != null) world.spawnParticle(org.bukkit.Particle.TOTEM_OF_UNDYING, loc.clone().add(0, 1, 0), 80, 0.6, 0.8, 0.6, 0.3);
-            } else if (gold >= 1001) {
+            } else if (gold >= middle * 1.7) { // about 1 prize in 44
                 player.sendActionBar(ChatColor.GOLD + "" + ChatColor.BOLD + "Big win! +" + gold + " gold!");
                 player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.8f, 1.4f);
             }
@@ -2753,6 +2862,44 @@ public class TowerManager {
         }
     }
 
+    /**
+     * The gold in a gambling barrel: a bell curve around {@code middle}, never below 1. {@code spread} is the
+     * width of the curve as a share of the middle; two out of three prizes are within one width of it.
+     * Apart from that, one barrel in {@code oneIn} holds the jackpot, and just as many hold {@link #BLACKOUT}.
+     */
+    static int gamblingPrize(double middle, double spread, int jackpot, int oneIn, java.util.random.RandomGenerator rng) {
+        if (oneIn > 0) {
+            if (rng.nextInt(oneIn) == 0) return jackpot;
+            if (rng.nextInt(oneIn) == 0) return BLACKOUT;
+        }
+        return (int) Math.max(1, Math.round(middle * (1 + spread * rng.nextGaussian())));
+    }
+
+    /** No gold: every tower of the player's team shuts down for a while. The jackpot's evil twin. */
+    private static final int BLACKOUT = 0;
+
+    private void teamBlackout(Tower source, org.bukkit.entity.Player player, Location loc) {
+        Match match = plugin.getGameManager().getPlayerMatch(player.getUniqueId());
+        if (match == null) return;
+        String arena = plugin.getPlotConfigManager().getPlotArena(source.getPlotId());
+        int seconds = (int) gamblingStat(source, "gambling_blackout_seconds", 30);
+        long until = GameClock.now() + GameClock.seconds(seconds);
+        for (Tower t : placedTowers.values()) {
+            if (!arena.equals(plugin.getPlotConfigManager().getPlotArena(t.getPlotId()))) continue;
+            if (t.getDisabledUntil() < until) t.setDisabledUntil(until); // never shorten, a withered tower stays down
+        }
+        for (org.bukkit.entity.Player mate : plugin.getGameManager().getTeam(match, arena)) {
+            gamblingEventFeedback(mate, loc, ChatColor.DARK_RED, "BLACKOUT!",
+                    "All your team's towers are off for " + seconds + "s!", Sound.ENTITY_WITHER_SPAWN, false);
+            mate.sendMessage(ChatColor.RED + player.getName() + "'s gamble went terribly wrong: all your team's towers are off for "
+                    + seconds + " seconds!");
+        }
+    }
+
+    private double gamblingStat(Tower tower, String key, double fallback) {
+        return plugin.getTowerConfigManager().getStat(TowerType.GOLD, tower.getPathId(), tower.getLevel(), key, fallback);
+    }
+
     private void gamblingEventFeedback(org.bukkit.entity.Player player, Location loc, ChatColor color,
                                        String title, String subtitle, Sound sound, boolean good) {
         player.sendTitle(color + "" + ChatColor.BOLD + title, color + subtitle, 5, 40, 10);
@@ -2761,6 +2908,55 @@ public class TowerManager {
             org.bukkit.Particle p = good ? org.bukkit.Particle.HAPPY_VILLAGER : org.bukkit.Particle.ANGRY_VILLAGER;
             loc.getWorld().spawnParticle(p, loc.clone().add(0, 1, 0), 20, 0.4, 0.5, 0.4, 0.0);
         }
+    }
+
+    /** Removes a tower and gives the player half of everything paid for it. Returns that gold. */
+    public int sellTower(org.bukkit.entity.Player player, Tower tower) {
+        int refund = refundFor(tower);
+        removeTower(tower.getPlotId());
+        plugin.getGameManager().addGold(player.getUniqueId(), refund, false);
+        plugin.getGameManager().logPlayerAction(player.getUniqueId(), "tower_sell",
+                "plot", tower.getPlotId(), "tower", tower.getType().name().toLowerCase(), "path", tower.getPathId(),
+                "level", tower.getLevel(), "gold_refund", refund);
+        return refund;
+    }
+
+    private static int refundFor(Tower tower) {
+        return tower.getTotalValue() / 2;
+    }
+
+    /** The player's own towers that can be sold; withered ones have to be repaired first. */
+    private java.util.List<Tower> getSellableTowers(java.util.UUID owner) {
+        return placedTowers.values().stream().filter(t -> owner.equals(t.getOwnerId()) && !t.isArmageddonDisabled()).toList();
+    }
+
+    /** Asks for confirmation before all of the player's towers are sold. */
+    public void openSellAllGUI(org.bukkit.entity.Player player) {
+        java.util.List<Tower> towers = getSellableTowers(player.getUniqueId());
+        if (towers.isEmpty()) {
+            player.sendMessage(ChatColor.RED + "You have no towers to sell!");
+            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
+            return;
+        }
+        int refund = towers.stream().mapToInt(TowerManager::refundFor).sum();
+        com.pauljang.towerDefense.ui.TDMenuHolder holder =
+                new com.pauljang.towerDefense.ui.TDMenuHolder(com.pauljang.towerDefense.ui.TDMenuHolder.MenuType.CONFIRM_SELL_ALL);
+        Inventory gui = org.bukkit.Bukkit.createInventory(holder, 27, ChatColor.DARK_RED + "Sell all your towers?");
+        holder.setInventory(gui);
+        for (int i = 0; i < 27; i++) gui.setItem(i, createGUIItem(Material.GRAY_STAINED_GLASS_PANE, " "));
+        gui.setItem(11, createGUIItem(Material.LIME_CONCRETE, ChatColor.GREEN + "" + ChatColor.BOLD + "Yes, sell all " + towers.size(),
+                ChatColor.GRAY + "You get " + ChatColor.GOLD + refund + " Gold" + ChatColor.GRAY + " (half of what you paid).",
+                ChatColor.RED + "This can't be undone!"));
+        gui.setItem(15, createGUIItem(Material.RED_CONCRETE, ChatColor.RED + "" + ChatColor.BOLD + "No, keep my towers"));
+        player.openInventory(gui);
+    }
+
+    public void sellAllTowers(org.bukkit.entity.Player player) {
+        java.util.List<Tower> towers = getSellableTowers(player.getUniqueId());
+        int refund = 0;
+        for (Tower tower : towers) refund += sellTower(player, tower);
+        player.sendMessage(ChatColor.RED + "Sold " + towers.size() + " towers! Refunded " + refund + " Gold.");
+        player.playSound(player.getLocation(), Sound.BLOCK_ANVIL_BREAK, 0.8f, 1.0f);
     }
 
     /** Applies a temporary damage multiplier to every tower owned by this tower's owner in its arena. */
@@ -2842,11 +3038,12 @@ public class TowerManager {
         }
     }
 
-    /** Buyable tower types ordered by ascending Tier-1 cost (ties broken by name) for the buy GUI. */
+    /** Buyable tower types for the buy GUI: 3x3 towers first, then 5x5, each by Tier-1 cost (ties broken by name). */
     public java.util.List<TowerType> getBuyTowerOrder() {
         java.util.List<TowerType> types = new java.util.ArrayList<>(java.util.Arrays.asList(BUY_TOWER_ORIGINAL));
         types.sort(java.util.Comparator
-                .comparingInt((TowerType t) -> plugin.getTowerConfigManager().getCost(t, 1, t.getCost()))
+                .comparing(TowerManager::needsBigPlot)
+                .thenComparingInt((TowerType t) -> plugin.getTowerConfigManager().getCost(t, 1, t.getCost()))
                 .thenComparing(Enum::name));
         return types;
     }
@@ -2878,8 +3075,8 @@ public class TowerManager {
             Material.NETHER_STAR,
             ChatColor.GOLD + "" + ChatColor.BOLD + "Build a Tower",
             ChatColor.GRAY + "Choose a tower to place on this plot.",
-            ChatColor.GRAY + "Top row: " + ChatColor.WHITE + "basic towers",
-            ChatColor.GRAY + "Bottom row: " + ChatColor.WHITE + "advanced towers"
+            ChatColor.GRAY + "Top row: " + ChatColor.WHITE + "3x3 towers",
+            ChatColor.GRAY + "Bottom row: " + ChatColor.WHITE + "5x5 towers"
         ));
 
         // Slot 10: Archer Tower
@@ -3129,9 +3326,8 @@ public class TowerManager {
             ChatColor.GREEN + "or Gambling paths at Level 2."
         ));
 
-        // Re-sort the just-placed tower items across the content slots by ascending base cost, so the
-        // cheapest towers appear first. We read each tower's item back from its build slot, clear the
-        // build area, then lay them out across the display slots in cost order; the click handler
+        // Lay the just-placed tower items out by size and cost. We read each tower's item back from its build slot, clear the
+        // build area, then lay them out across the display slots; the click handler
         // resolves slot -> type via the same getBuyTowerOrder().
         java.util.Map<TowerType, ItemStack> built = new java.util.HashMap<>();
         for (int i = 0; i < BUY_TOWER_ORIGINAL.length && i < BUY_TOWER_BUILD_SLOTS.length; i++) {
@@ -3145,6 +3341,10 @@ public class TowerManager {
             ItemStack it = built.get(order.get(i));
             if (it != null) gui.setItem(BUY_TOWER_SLOTS[i], it);
         }
+        gui.setItem(13, createGUIItem(Material.LIME_STAINED_GLASS_PANE, ChatColor.GREEN + "" + ChatColor.BOLD + "3x3 Towers",
+                ChatColor.GRAY + "Fit on every plot."));
+        gui.setItem(31, createGUIItem(Material.ORANGE_STAINED_GLASS_PANE, ChatColor.GOLD + "" + ChatColor.BOLD + "5x5 Towers",
+                ChatColor.GRAY + "Only fit on large plots."));
 
         // Footer: show the player's current gold so they can see what they can afford.
         gui.setItem(49, createGUIItem(
@@ -3286,7 +3486,10 @@ public class TowerManager {
                 lore.add(ChatColor.GRAY + "No clicking required.");
             }
             case "gambling" -> {
-                lore.add(ChatColor.GRAY + "Payout: " + ChatColor.YELLOW + "1 - 10,000 Gold" + ChatColor.GRAY + " (long odds)");
+                double middle = plugin.getTowerConfigManager().getStat(type, path, level, "gambling_middle", 500.0);
+                double jackpot = plugin.getTowerConfigManager().getStat(type, path, level, "gambling_jackpot", 1_000_000.0);
+                lore.add(ChatColor.GRAY + "Payout: usually around " + ChatColor.YELLOW + String.format(java.util.Locale.US, "%,.0f Gold", middle));
+                lore.add(ChatColor.GRAY + "Jackpot: " + ChatColor.GOLD + String.format(java.util.Locale.US, "%,.0f Gold", jackpot) + ChatColor.GRAY + " (super rare)");
                 lore.add(ChatColor.DARK_PURPLE + "Risk: barrels may help " + ChatColor.GRAY + "or " + ChatColor.RED + "harm" + ChatColor.GRAY + " you!");
             }
         }
@@ -3304,6 +3507,7 @@ public class TowerManager {
     }
 
     private void clearNearbyDroppedItemsLater(Location center) {
+        if (!plugin.isEnabled()) return; // the server is stopping, so nothing can be scheduled
         org.bukkit.Bukkit.getScheduler().runTaskLater(plugin, () -> {
             if (center.getWorld() != null) {
                 center.getWorld().getNearbyEntities(center, 6.0, 8.0, 6.0).stream()

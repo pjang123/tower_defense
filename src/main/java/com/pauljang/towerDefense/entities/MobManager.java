@@ -383,6 +383,11 @@ public class MobManager {
      * applying equipment, mount, and flying attributes from the CSV profile.
      */
     public void spawnMobByChain(Match match, String arena, String upgradeChain, int tier) {
+        spawnMobByChain(match, arena, upgradeChain, tier, null);
+    }
+
+    /** As above, for a mob sent by a player, who gets its EXP when it dies. */
+    public void spawnMobByChain(Match match, String arena, String upgradeChain, int tier, UUID sender) {
         String chain = upgradeChain.toLowerCase();
         MobStateProfile profile = upgradeRegistry.getProfile(chain, tier);
         if (profile == null) {
@@ -391,8 +396,7 @@ public class MobManager {
         }
 
         boolean isFlying = profile.getSpecialMechanics().contains("Flying") || profile.getSpecialMechanics().contains("flying");
-        boolean fireImmune = profile.getEntityType() == EntityType.BLAZE
-                || profile.getEntityType() == EntityType.WITHER_SKELETON
+        boolean fireImmune = profile.getImmunities().contains("FIRE")
                 || profile.getSpecialMechanics().toLowerCase().contains("fire resistant");
         // Ice-tower (freeze) immunity and Prismarine (slow) immunity are independent. A mob immune to
         // ICE resists the Ice Tower / Freeze, while SLOW immunity resists the Prismarine slow. e.g. a
@@ -429,6 +433,9 @@ public class MobManager {
         Mob entity = spawnMob(match, arena, profile.getEntityType(), profile.getSpeed() * armageddonMult,
                 profile.getHp() * armageddonMult * armageddonGrowth, 0.0, false, fireImmune, killGold, xpReward, presetKey);
         if (entity == null) return;
+        if (sender != null) {
+            entity.getPersistentDataContainer().set(TDKeys.SENDER, PersistentDataType.STRING, sender.toString());
+        }
 
         // Apply the decoupled immunities: ICE -> Ice Tower/Freeze proof, SLOW -> Prismarine proof.
         if (freezeImmune) {
@@ -1154,10 +1161,8 @@ public class MobManager {
                         mob.setLastAttackTick(currentTick);
                         hitCastle(match, mobArena, 1, mob);
                         mob.getEntity().swingMainHand();
-                        for (org.bukkit.entity.Player p : org.bukkit.Bukkit.getOnlinePlayers()) {
-                            if (mobArena.equals(plugin.getGameManager().getPlayerArena(p.getUniqueId()))) {
-                                p.playSound(mob.getEntity().getLocation(), org.bukkit.Sound.ENTITY_ZOMBIE_ATTACK_WOODEN_DOOR, 1.0f, 1.0f);
-                            }
+                        for (org.bukkit.entity.Player p : plugin.getGameManager().getTeam(match, mobArena)) {
+                            p.playSound(mob.getEntity().getLocation(), org.bukkit.Sound.ENTITY_ZOMBIE_ATTACK_WOODEN_DOOR, 1.0f, 1.0f);
                         }
                     }
                 }
@@ -1608,7 +1613,7 @@ public class MobManager {
                     return;
                 }
                 QueuedSpawn qs = spawnList.get(index);
-                spawnMobByChain(match, targetArena, qs.chain(), qs.tier());
+                spawnMobByChain(match, targetArena, qs.chain(), qs.tier(), uuid);
                 index++;
             }
         }.runTaskTimer(plugin, 0L, 20L);
@@ -1854,7 +1859,7 @@ public class MobManager {
         String mech = profile.getSpecialMechanics();
         if (mech != null && !mech.isEmpty() && !mech.equals("None")) {
             List<String> explain = new ArrayList<>();
-            if (profile.getEntityType() == EntityType.BREEZE) explain.add(ChatColor.GRAY + "- Deflects all shots from Archer and Gatling Towers");
+            if (profile.getEntityType() == EntityType.BREEZE) explain.add(ChatColor.GRAY + "- Deflects all shots from Archer and Turret Towers, and from bows");
             if (mech.contains("Heals other mobs")) explain.add(ChatColor.GRAY + "- Heals nearby allied mobs for 5 HP every 30 seconds (cannot heal itself)");
             if (mech.contains("Teleport Dodge")) explain.add(ChatColor.GRAY + "- 30% chance to dodge an attack and teleport");
             if (mech.contains("High Dodge Chance"))

@@ -1,6 +1,7 @@
 """Measures what each tower really does: one tower, one group of mobs walking past it once.
 
-    python run.py towers
+    python run.py towers                 against zombies, which have no immunities or special abilities
+    python run.py towers --mob breeze    against another mob
 
 Win rates say which towers are too strong; this says why. Nobody fights, the mobs have far too much health to
 die, and the castles take no damage, so all lost health is the tower's work. It counts everything the menus only
@@ -16,7 +17,6 @@ from . import page, servers
 from . import values as game
 from .strategies import PATHS, TOWERS, ScriptedPlayer, Strategy
 
-MOB = "zombie"   # no immunities or special abilities
 TOUGH = 100      # times its normal health
 GROUPS = (1, 10)
 SKIP = {"redstone", "gold"}  # these help other towers or earn gold
@@ -26,9 +26,9 @@ MAP = "mp_map1_classic"
 class Tester(ScriptedPlayer):
     """Builds one tower up to a level, then sends the group for the other player's tower."""
 
-    def __init__(self, tower, path, level, group):
+    def __init__(self, tower, path, level, group, mob):
         super().__init__(Strategy("gatling", "cavalry", "greedy", "sword"))
-        self.tower, self.path, self.level, self.group = tower, path, level, group
+        self.tower, self.path, self.level, self.group, self.mob = tower, path, level, group, mob
         self.mate = None      # the other player
         self.ready = tower is None
         self.sent = None
@@ -49,7 +49,7 @@ class Tester(ScriptedPlayer):
         self.ready = True
         if self.mate.ready and not self.sent and not view["build_phase"]:
             self.sent = view["seconds"]
-            return [{"do": "queue", "mob": MOB, "tier": 1, "count": self.group}, {"do": "send"}]
+            return [{"do": "queue", "mob": self.mob, "tier": 1, "count": self.group}, {"do": "send"}]
         return []
 
     def outcome(self):
@@ -94,7 +94,7 @@ def measure(args, folder):
     source = folder / "starting-numbers"
     game.copy_originals(source)
     now = json.loads(game.CURRENT.read_text(encoding="utf-8")) if game.CURRENT.exists() else {}
-    numbers = {**game.ORIGINAL, **now, "sword_damage": 0.0, "bow_damage": 0.0, "mob_damage": 0.001, "mob_power": {MOB: TOUGH}}
+    numbers = {**game.ORIGINAL, **now, "sword_damage": 0.0, "bow_damage": 0.0, "mob_damage": 0.001, "mob_power": {args.mob: TOUGH}}
 
     def tweak(base):
         game.tweak(numbers, source)(base)
@@ -111,7 +111,7 @@ def measure(args, folder):
         ready.put(s)
 
     def one(pair):
-        players = [Tester(*t[:3], pair[1 - i][1]) for i, (t, _) in enumerate(pair)]  # you send what the other one faces
+        players = [Tester(*t[:3], pair[1 - i][1], args.mob) for i, (t, _) in enumerate(pair)]  # you send what the other one faces
         players[0].mate, players[1].mate = players[1], players[0]
         server = ready.get()
         try:
@@ -136,7 +136,7 @@ def measure(args, folder):
                      "damage_one": round(damage[0]), "damage_ten": round(damage[1]), "per_1000_gold_one": round(1000 * damage[0] / paid),
                      "per_1000_gold_ten": round(1000 * damage[1] / paid), "seconds_one": late[0] - without[0], "seconds_ten": late[1] - without[1]})
     (folder / "towers.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
-    print(f"One {MOB} group walking past one tower. Without a tower: {without} seconds, "
+    print(f"One {args.mob} group walking past one tower. Without a tower: {without} seconds, "
           f"{[round(result[(None, None, 0, 0), g][0]) for g in GROUPS]} damage.\n")
     print(f"{'Tower':<16}{'Level':>5}{'Gold':>8} | {'Damage, 1 mob':>14}{'10 mobs':>9} | {'per 1000 gold':>14}{'10 mobs':>9} | {'Seconds gained':>15}{'10 mobs':>9}")
     for r in rows:

@@ -6,18 +6,25 @@ config-version: 2
 game:
   starting-gold: 150
   max-castle-health: 1000
-  # Minutes into a multiplayer match when Armageddon begins.
+  # Whether Armageddon begins by itself. If false, it only comes when enough players vote for it (/td vote).
+  armageddon-automatic: false
+  # Minutes into a multiplayer match when Armageddon begins by itself.
   armageddon-minutes: 25
   # Percent more health that sent mobs get for every minute of Armageddon, up to 20 times. 0 turns it off.
   armageddon-mob-growth: 0
-  # The Withers disable towers twice as fast every this many minutes of Armageddon. 0 keeps the pace at about one every 8 seconds.
+  # Each Wither disables a tower about once every this many seconds when Armageddon begins.
+  armageddon-skull-seconds: 15
+  # Then it gets twice as fast every this many minutes, up to one a second. 0 keeps the pace steady.
   armageddon-skull-doubling-minutes: 0
+  # A Wither only disables towers within this many blocks of it as it walks the path. 0 reaches the whole map.
+  armageddon-wither-radius: 15
   # A repair costs this share of everything paid for the tower, but at least its level 1 price.
   armageddon-repair-cost-percent: 0
+  # After a repair, the Wither can't disable that tower again for this many seconds.
+  armageddon-repair-protection-seconds: 180
   challenge-timeout-seconds: 30
-  # Number of players required to fill a match queue and start a game.
-  # Players are alternated between Blue (Arena 1) and Red (Arena 2) teams,
-  # supporting up to 4v4 (8 players). Use /td forcestart to begin with fewer.
+  # 1v1 and 2v2 always have a queue. A larger even number here adds one more: 6 for 3v3, 8 for 4v4.
+  # Use /td forcestart to begin with fewer players.
   players-per-match: 2
 
 # Overall damage. 1.0 is normal, 0.5 is half.
@@ -32,6 +39,8 @@ economy:
 
 # Spells configuration (costs in gold, durations in seconds)
 spells:
+  # How often each player can cast each spell in one match. 0 = no limit.
+  uses-per-match: 3
   overcharge:
     cost: 250
     duration: 10

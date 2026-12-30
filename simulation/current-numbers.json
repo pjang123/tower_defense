@@ -4,7 +4,7 @@
  "sword_damage": 2.0,
  "bow_damage": 1.3,
  "late_income": 0.75,
- "skull_doubling": 2,
+ "skull_doubling": 4,
  "repair_percent": 50,
  "unlock_cost": 1.75,
  "income_cost": 3,
@@ -17,22 +17,34 @@
   "chorus": 1.4,
   "turret:gatling": 0.95
  },
+ "barrel_gold": {
+  "high_roller@2": 1.4,
+  "high_roller@3": 1.4,
+  "high_roller@4": 1.15,
+  "syndicate@2": 3.17,
+  "syndicate@3": 3.2,
+  "syndicate@4": 3.3
+ },
  "mob_price": {
   "spider": 1.5,
+  "skeleton": 3,
+  "zombie pigman": 2,
   "breeze": 1.35,
   "slime": 0.55,
   "vex": 0.6,
   "evoker": 0.85,
-  "warden": 0.65
+  "warden": 0.975,
+  "giant": 1.5,
+  "ravager": 1.5
  },
  "mob_power": {
   "spider": 0.66,
   "spider@3": 0.85,
   "spider@4": 0.8,
   "spider@5": 0.8,
-  "breeze": 0.52,
+  "breeze": 0.4,
   "zombie pigman": 0.8,
-  "skeleton": 0.8,
+  "skeleton": 0.45,
   "ravager": 0.8,
   "slime": 1.5,
   "vex": 2.5,

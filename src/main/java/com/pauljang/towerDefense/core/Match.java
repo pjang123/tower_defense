@@ -40,6 +40,7 @@ public class Match {
     // Match timing (GameClock ticks) + per-player end-of-game stats
     private long startTick = 0L;
     private long endTick = 0L;
+    private final Map<UUID, Map<String, Integer>> spellsCast = new HashMap<>();
     private final Map<UUID, Integer> mobsSpawned = new HashMap<>();
     private final Map<UUID, Integer> mobsKilled = new HashMap<>();
     private final Map<UUID, Double> damageDealt = new HashMap<>();
@@ -52,6 +53,7 @@ public class Match {
     // (seconds-before-start; Long.MAX_VALUE = none announced yet), and the UUIDs of the spawned
     // Wither bosses so they can be ticked and cleaned up.
     private boolean armageddonActive = false;
+    private final java.util.Set<UUID> armageddonVotes = new java.util.HashSet<>();
     private long armageddonStartTick;
     private long armageddonLastWarn = Long.MAX_VALUE;
     // Build-phase grace window: players are in the map and may place towers, but cannot spawn mobs and
@@ -91,6 +93,8 @@ public class Match {
     public Map<UUID, Integer> getPlayerExp() { return playerExp; }
     
     public Map<String, Integer> getArenaHealth() { return arenaHealth; }
+    /** How often each player has cast each spell. */
+    public Map<UUID, Map<String, Integer>> getSpellsCast() { return spellsCast; }
     public Map<String, Map<String, Long>> getActiveSpells() { return activeSpells; }
     public List<TDMob> getActiveMobs() { return activeMobs; }
     public Map<String, Tower> getPlacedTowers() { return placedTowers; }
@@ -119,6 +123,8 @@ public class Match {
     public Map<UUID, Integer> getTotalGoldEarned() { return totalGoldEarned; }
     public Map<UUID, Integer> getTotalExpEarned() { return totalExpEarned; }
 
+    /** Players who want Armageddon to start now. */
+    public java.util.Set<UUID> getArmageddonVotes() { return armageddonVotes; }
     public boolean isArmageddonActive() { return armageddonActive; }
     public void setArmageddonActive(boolean armageddonActive) {
         this.armageddonActive = armageddonActive;

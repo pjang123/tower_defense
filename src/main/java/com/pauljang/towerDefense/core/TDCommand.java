@@ -33,7 +33,7 @@ public class TDCommand implements CommandExecutor {
         Player player = (Player) sender;
 
         if (args.length == 0) {
-            player.sendMessage(ChatColor.RED + "Usage: /td <list|start|stop|status|plotmode [arena]|deleteplotmode [arena]|waypointmode [arena]|wand|clearwaypoints [arena]|saveconfig|loadworld|unloadworld|spawnmob|gui|upgrades|giveitems|givegold|givexp|setarena|challenge|accept|lobby|forfeit|forcestart|armageddon>");
+            player.sendMessage(ChatColor.RED + "Usage: /td <list|start|stop|status|plotmode [arena]|deleteplotmode [arena]|waypointmode [arena]|wand|clearwaypoints [arena]|saveconfig|loadworld|unloadworld|spawnmob|gui|upgrades|giveitems|givegold|givexp|setarena|challenge|accept|lobby|forfeit|pay|vote|forcestart|armageddon>");
             return true;
         }
 
@@ -46,6 +46,8 @@ public class TDCommand implements CommandExecutor {
                 player.sendMessage(ChatColor.YELLOW + "/td accept " + ChatColor.WHITE + "- Accept a pending duel challenge");
                 player.sendMessage(ChatColor.YELLOW + "/td lobby " + ChatColor.WHITE + "- Return to the lobby and leave the queue");
                 player.sendMessage(ChatColor.YELLOW + "/td forfeit " + ChatColor.WHITE + "- Forfeit the active game");
+                player.sendMessage(ChatColor.YELLOW + "/td pay [player] <amount> " + ChatColor.WHITE + "- Send some of your gold to a teammate");
+                player.sendMessage(ChatColor.YELLOW + "/td vote " + ChatColor.WHITE + "- Vote to start Armageddon now, or take back your vote");
                 player.sendMessage(ChatColor.YELLOW + "/td forcestart " + ChatColor.WHITE + "- Force the multiplayer map vote with the current queue (Admin)");
                 player.sendMessage(ChatColor.YELLOW + "/td start " + ChatColor.WHITE + "- Force-start a single-player match on a random map (Admin)");
                 player.sendMessage(ChatColor.YELLOW + "/td stop " + ChatColor.WHITE + "- End your current match");
@@ -252,6 +254,16 @@ public class TDCommand implements CommandExecutor {
                 player.sendMessage(ChatColor.GREEN + "Returned to lobby.");
                 break;
 
+            case "pay":
+                if (args.length == 2) gameManager.sendGold(player, null, args[1]);
+                else if (args.length == 3) gameManager.sendGold(player, args[1], args[2]);
+                else player.sendMessage(ChatColor.RED + "Usage: /td pay [player] <amount>");
+                break;
+
+            case "vote":
+                gameManager.toggleArmageddonVote(player);
+                break;
+
             case "forfeit":
                 gameManager.forfeit(player);
                 break;
@@ -263,6 +275,10 @@ public class TDCommand implements CommandExecutor {
                 }
                 if (gameManager.getPlayerMatch(player.getUniqueId()) != null) {
                     player.sendMessage(ChatColor.RED + "You're already in a match! Use /td stop first.");
+                    break;
+                }
+                if (!plugin.getQueueManager().canStart()) {
+                    player.sendMessage(ChatColor.RED + "Another match is being played. Try again when it's over.");
                     break;
                 }
                 java.util.List<com.pauljang.towerDefense.data.MapManager.MapData> spMaps =
@@ -296,7 +312,7 @@ public class TDCommand implements CommandExecutor {
                 if (plugin.getQueueManager().forceStartMultiplayer()) {
                     player.sendMessage(ChatColor.GREEN + "Force-starting the multiplayer map vote with the current queue!");
                 } else {
-                    player.sendMessage(ChatColor.RED + "No players are in the multiplayer queue to force-start.");
+                    player.sendMessage(ChatColor.RED + "Can't force-start: nobody is in a multiplayer queue, or another match is being played.");
                 }
                 break;
 
