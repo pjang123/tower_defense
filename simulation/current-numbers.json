@@ -6,7 +6,7 @@
  "late_income": 0.75,
  "skull_doubling": 4,
  "repair_percent": 50,
- "unlock_cost": 1.25,
+ "mob_damage": 3.0,
  "income_cost": 3,
  "tower_price": {
   "happy_ghast": 1.05,

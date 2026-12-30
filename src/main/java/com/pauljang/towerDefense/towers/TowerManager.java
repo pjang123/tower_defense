@@ -464,7 +464,7 @@ public class TowerManager {
                       ChatColor.GRAY + " | " + ChatColor.AQUA + "Boost: " + ChatColor.RED + "30% ⚡");
         } else if (tower.getType() == TowerType.GOLD) {
             // Economy tower: never attacks, so show its barrel economy instead of a (zero) damage stat.
-            int gpb = plugin.getTowerConfigManager().getStat(TowerType.GOLD, tower.getPathId(), tower.getLevel(), "gold_per_barrel", 100);
+            int gpb = plugin.getGameManager().goldEarned(plugin.getTowerConfigManager().getStat(TowerType.GOLD, tower.getPathId(), tower.getLevel(), "gold_per_barrel", 100));
             boolean gambling = plugin.getTowerConfigManager().getStat(TowerType.GOLD, tower.getPathId(), tower.getLevel(), "gambling", false);
             String payout = gambling ? ChatColor.LIGHT_PURPLE + "??? gold" : ChatColor.GOLD + "" + gpb + " gold/barrel";
             lines.add(ChatColor.GREEN + "✦ " + ChatColor.GRAY + "Range: " + ChatColor.GREEN + tower.getRange() + "m" +
@@ -1010,7 +1010,7 @@ public class TowerManager {
                     trigger.getWorld().playSound(trigger, Sound.ENTITY_GENERIC_EXPLODE, 1.0f, 1.0f);
                     playedBlastThisTick = true;
                 }
-                hit.get(0).damage(tower.getDamage());
+                hit(hit.get(0), tower, tower.getDamage());
                 mine.remove();
                 it.remove();
             }
@@ -1181,7 +1181,7 @@ public class TowerManager {
                 pop.getWorld().playSound(pop, Sound.ENTITY_GENERIC_EXPLODE, 1.0f, 1.0f);
                 // Clear i-frames first so multiple bees landing the same tick all deal damage.
                 assignedTarget.setNoDamageTicks(0);
-                assignedTarget.damage(tower.getDamage());
+                hit(assignedTarget, tower, tower.getDamage());
                 bee.remove();
                 beeIt.remove();
             } else {
@@ -1378,7 +1378,7 @@ public class TowerManager {
             return;
         }
         plugin.getMobManager().tryVexSplit(target); // Vex splits when teleported by Chorus
-        target.damage(tower.getDamage());
+        hit(target, tower, tower.getDamage());
 
         com.pauljang.towerDefense.entities.TDMob tdMob = null;
         for (com.pauljang.towerDefense.entities.TDMob active : plugin.getMobManager().getActiveMobs()) {
@@ -1758,7 +1758,7 @@ public class TowerManager {
                     start.getWorld().playSound(target.getLocation(), Sound.ITEM_SHIELD_BLOCK, 1f, 1f);
                     return;
                 }
-                target.damage(tower.getDamage());
+                hit(target, tower, tower.getDamage());
                 drawParticleLine(start, target.getEyeLocation(), org.bukkit.Particle.CRIT);
                 start.getWorld().playSound(start, Sound.ENTITY_ARROW_SHOOT, 0.8f, 1.2f);
             }
@@ -1782,7 +1782,7 @@ public class TowerManager {
                 double damage = tower.getDamage();
                 java.util.List<Mob> targets = getMobsInRadius(tower.getCenterLocation(), range, towerArena);
                 for (Mob mob : targets) {
-                    mob.damage(damage);
+                    hit(mob, tower, damage);
                     mob.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, slowDur, slowLvl - 1));
                     plugin.getMobManager().tryVexSplit(mob); // Vex splits when slowed
                 }
@@ -1834,10 +1834,10 @@ public class TowerManager {
                             || isMobImmuneToTower(mob, "ICE") || isMobImmuneToTower(mob, "SLOW")) {
                         continue; // Skip freeze/ice-immune mobs (e.g. Warden) no damage, freeze, or slowness
                     }
-                    mob.damage(damage);
+                    hit(mob, tower, damage);
 
                     // Freeze for slowDur ticks
-                    long freezeEndTime = GameClock.now() + slowDur;
+                    long freezeEndTime = GameClock.now() + Math.round(slowDur * com.pauljang.towerDefense.entities.Mastery.SLOW.left(mob));
                     mob.getPersistentDataContainer().set(freezeKey, org.bukkit.persistence.PersistentDataType.LONG, freezeEndTime);
 
                     // Apply slowness II to visually slow/halt animations and trigger the snowflake indicator
@@ -1854,7 +1854,7 @@ public class TowerManager {
                     damage = plugin.getTowerConfigManager().getDamage(TowerType.GOLEM, 2, 300.0); // Iron Golem
                 }
                 
-                target.damage(damage);
+                hit(target, tower, damage);
                 
                 if (tower.getSpawnedGolem() != null && tower.getSpawnedGolem().isValid()) {
                     tower.getSpawnedGolem().swingMainHand();
@@ -1960,7 +1960,7 @@ public class TowerManager {
                 // Thunder strikes every mob on the path within range at once for full damage.
                 for (Mob mob : getMobsInRadius(tower.getCenterLocation(), range, towerArena)) {
                     mob.getWorld().strikeLightningEffect(mob.getLocation());
-                    mob.damage(tower.getDamage());
+                    hit(mob, tower, tower.getDamage());
                 }
             }
             case TURRET -> {
@@ -2021,7 +2021,7 @@ public class TowerManager {
                     int noDamageTicks = target.getNoDamageTicks();
                     double lastDamage = target.getLastDamage();
                     target.setNoDamageTicks(0);
-                    target.damage(tower.getDamage());
+                    hit(target, tower, tower.getDamage());
                     target.setNoDamageTicks(noDamageTicks);
                     target.setLastDamage(lastDamage);
                     drawParticleLine(start, target.getEyeLocation(), org.bukkit.Particle.CRIT);
@@ -2057,7 +2057,7 @@ public class TowerManager {
                     blast.getWorld().spawnParticle(org.bukkit.Particle.EXPLOSION_EMITTER, blast, 1);
                     blast.getWorld().playSound(blast, Sound.ENTITY_GENERIC_EXPLODE, 1.0f, 0.9f);
                     for (Mob mob : getMobsInRadius(blast, radius, towerArena)) {
-                        mob.damage(damage);
+                        hit(mob, tower, damage);
                     }
                 }, 25L);
             }
@@ -2122,10 +2122,10 @@ public class TowerManager {
                     // Damage lands exactly when the block hits the ground.
                     if (isWave) {
                         for (Mob m : getMobsInRadius(current, 1.5, arena)) {
-                            m.damage(damage);
+                            hit(m, tower, damage);
                         }
                     } else if (target != null && target.isValid() && !target.isDead()) {
-                        target.damage(damage);
+                        hit(target, tower, damage);
                     }
 
                     fallingSpike.remove();
@@ -2173,6 +2173,12 @@ public class TowerManager {
         return mob.hasPotionEffect(PotionEffectType.INVISIBILITY);
     }
 
+    /** Every hit of a tower goes through here, so that the sender's Mob Mastery counts. */
+    private static void hit(Mob mob, Tower tower, double damage) {
+        double left = com.pauljang.towerDefense.entities.Mastery.afterHit(mob, tower.getType(), damage);
+        if (left > 0 || damage <= 0) mob.damage(left);
+    }
+
     /** Blows up a Happy Ghast's fireball without breaking blocks. Hurts every mob within 5 blocks. */
     public void explodeFireball(Tower tower, org.bukkit.entity.Entity fireball) {
         Location blast = fireball.getLocation();
@@ -2180,7 +2186,7 @@ public class TowerManager {
         blast.getWorld().spawnParticle(org.bukkit.Particle.EXPLOSION_EMITTER, blast, 1);
         blast.getWorld().playSound(blast, Sound.ENTITY_GENERIC_EXPLODE, 1.0f, 1.0f);
         for (Mob mob : getMobsInRadius(blast, 5.0, plugin.getPlotConfigManager().getPlotArena(tower.getPlotId()))) {
-            mob.damage(tower.getDamage());
+            hit(mob, tower, tower.getDamage());
         }
     }
 
@@ -2663,8 +2669,8 @@ public class TowerManager {
                     lore.add(ChatColor.GRAY + " - Spikes: " + ChatColor.YELLOW + spikeCount(tower.getLevel()) + ChatColor.GREEN + " -> " + spikeCount(nextLvl));
                 }
                 if ("gambling".equals(tower.getPathId())) {
-                    lore.add(ChatColor.GRAY + " - Usual prize: " + ChatColor.YELLOW + (int) gamblingStat(tower, "gambling_middle", 500) + ChatColor.GREEN + " -> "
-                            + (int) plugin.getTowerConfigManager().getStat(TowerType.GOLD, "gambling", nextLvl, "gambling_middle", 500.0));
+                    lore.add(ChatColor.GRAY + " - Usual prize: " + ChatColor.YELLOW + plugin.getGameManager().goldEarned((int) gamblingStat(tower, "gambling_middle", 500)) + ChatColor.GREEN + " -> "
+                            + plugin.getGameManager().goldEarned((int) (double) plugin.getTowerConfigManager().getStat(TowerType.GOLD, "gambling", nextLvl, "gambling_middle", 500.0)));
                     lore.add(ChatColor.GRAY + " - Bad luck: " + ChatColor.YELLOW + gamblingBadLuck(tower.getLevel()) + ChatColor.GREEN + " -> " + gamblingBadLuck(nextLvl));
                 }
                 if (tower.getType() == TowerType.ICE) {
@@ -2784,7 +2790,7 @@ public class TowerManager {
         int level = tower.getLevel();
         TowerConfigManager cfg = plugin.getTowerConfigManager();
 
-        int goldPer = cfg.getStat(T, path, level, "gold_per_barrel", 100);
+        int goldPer = plugin.getGameManager().goldEarned(cfg.getStat(T, path, level, "gold_per_barrel", 100));
         long despawnTicks = cfg.getStat(T, path, level, "despawn_ticks", 0L);
         int maxBarrels = cfg.getStat(T, path, level, "max_barrels", 3);
         boolean autoCollect = cfg.getStat(T, path, level, "auto_collect", false);
@@ -2980,7 +2986,7 @@ public class TowerManager {
 
         // --- Gold payouts (0..6999) ---
         if (roll < 7000) {
-            double middle = gamblingStat(tower, "gambling_middle", 500);
+            double middle = plugin.getGameManager().goldEarned((int) gamblingStat(tower, "gambling_middle", 500));
             int jackpot = (int) gamblingStat(tower, "gambling_jackpot", 1_000_000);
             int gold = gamblingPrize(middle, gamblingStat(tower, "gambling_spread", 0.35), jackpot,
                     (int) gamblingStat(tower, "gambling_jackpot_one_in", 10_000), rng);
@@ -3329,7 +3335,7 @@ public class TowerManager {
             ChatColor.GRAY + "Teleport Cooldown: " + ChatColor.YELLOW + chorusSpeed + "s",
             "",
             ChatColor.GRAY + "Teleports the leading mobs backwards on the path.",
-            ChatColor.GRAY + "T1: " + chorusCount(1) + " mob at once. T2: up to " + chorusCount(2) + ". T3: up to " + chorusCount(3) + "."
+            ChatColor.GRAY + "Mobs at once: T1: " + chorusCount(1) + ", T2: " + chorusCount(2) + ", T3: " + chorusCount(3)
         ));
 
         // Slot 14: Redstone Tower
@@ -3501,6 +3507,7 @@ public class TowerManager {
         int goldCost = plugin.getTowerConfigManager().getCost(TowerType.GOLD, 1, TowerType.GOLD.getCost());
         double goldRange = plugin.getTowerConfigManager().getRange(TowerType.GOLD, 1, TowerType.GOLD.getRange());
         int goldPerBarrel = plugin.getTowerConfigManager().getStat(TowerType.GOLD, 1, "gold_per_barrel", 100);
+        goldPerBarrel = plugin.getGameManager().goldEarned(goldPerBarrel);
         gui.setItem(19, createGUIItem(
             Material.GOLD_BLOCK,
             ChatColor.GOLD + "" + ChatColor.BOLD + "Gold Tower",
@@ -3662,19 +3669,19 @@ public class TowerManager {
             case "swarm" -> lore.add(ChatColor.GRAY + "Max Bees: " + ChatColor.YELLOW
                     + plugin.getTowerConfigManager().getStat(type, path, level, "bee_count", 1));
             case "high_roller" -> {
-                int gpb = plugin.getTowerConfigManager().getStat(type, path, level, "gold_per_barrel", 150);
+                int gpb = plugin.getGameManager().goldEarned(plugin.getTowerConfigManager().getStat(type, path, level, "gold_per_barrel", 150));
                 double despawn = plugin.getTowerConfigManager().getStat(type, path, level, "despawn_ticks", 300) / 20.0;
                 lore.add(ChatColor.GRAY + "Gold per Barrel: " + ChatColor.YELLOW + gpb);
                 lore.add(ChatColor.GRAY + "Despawn Timer: " + ChatColor.RED + String.format("%.0fs", despawn)
                         + ChatColor.GRAY + " (click fast!)");
             }
             case "syndicate" -> {
-                int gpb = plugin.getTowerConfigManager().getStat(type, path, level, "gold_per_barrel", 60);
+                int gpb = plugin.getGameManager().goldEarned(plugin.getTowerConfigManager().getStat(type, path, level, "gold_per_barrel", 60));
                 lore.add(ChatColor.GRAY + "Auto-collects: " + ChatColor.YELLOW + gpb + " Gold" + ChatColor.GRAY + " per barrel");
                 lore.add(ChatColor.GRAY + "No clicking required.");
             }
             case "gambling" -> {
-                double middle = plugin.getTowerConfigManager().getStat(type, path, level, "gambling_middle", 500.0);
+                double middle = plugin.getGameManager().goldEarned((int) (double) plugin.getTowerConfigManager().getStat(type, path, level, "gambling_middle", 500.0));
                 double jackpot = plugin.getTowerConfigManager().getStat(type, path, level, "gambling_jackpot", 1_000_000.0);
                 lore.add(ChatColor.GRAY + "Payout: usually around " + ChatColor.YELLOW + String.format(java.util.Locale.US, "%,.0f Gold", middle));
                 lore.add(ChatColor.GRAY + "Jackpot: " + ChatColor.GOLD + String.format(java.util.Locale.US, "%,.0f Gold", jackpot) + ChatColor.GRAY + " (super rare)");

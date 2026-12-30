@@ -34,10 +34,17 @@ game:
   # The most players in one match: 8 is 4v4. A full queue starts right away.
   multiplayer-max-players: 8
 
+# Blitz: short multiplayer matches. Standard matches use the settings above.
+blitz:
+  gold-multiplier: 2.0        # gold from kills, Gold Towers and the gold generator
+  exp-multiplier: 2.0
+  armageddon-minutes: 20      # Armageddon always begins by itself then, or earlier if the players vote for it
+  spell-refresh-minutes: 5    # Standard uses spells.refresh-minutes
+
 # Overall damage. 1.0 is normal, 0.5 is half.
 combat:
-  # 1.0 = mobs walk exactly as fast as the menu shows. The menu shows the changed speed.
-  mob-speed-multiplier: 1.0
+  # Multiplies the speed of every mob in the mob CSV. The menu shows the result, which is how fast mobs really walk.
+  mob-speed-multiplier: 1.5
   mob-damage-multiplier: 1.0      # damage mobs do to castles
   sword-damage-multiplier: 1.0
   bow-damage-multiplier: 1.0
@@ -45,11 +52,24 @@ combat:
 economy:
   express-delivery-percent: 10    # what sending the whole queue at once costs, as a share of its price
   kill-gold-percent: 20           # gold for killing a mob, as a share of its price
-  mob-unlock-cost-multiplier: 1.0 # EXP to unlock mob tiers. 1.0 is 400, 1200, 3000 and 6500 for tiers 2 to 5
+  mob-unlock-cost-multiplier: 1.0 # EXP to unlock mob tiers. 1.0 is 300, 800, 1800 and 3600 for tiers 2 to 5
+
+# Mob Mastery: whoever unlocks all 5 tiers of a mob gets a buff on every mob they send, for the rest of the match.
+# In percent for each mastered mob; the same buff from several mobs adds up.
+mob-mastery:
+  health: 15              # Zombie, Slime, Hoglin, Giant
+  speed: 8                # Spider, Silverfish, Endermite, Vex
+  castle-damage: 30       # Creeper, Ravager, Zombie Pigman
+  fire-resistance: 25     # Blaze
+  poison-resistance: 25   # Witch
+  arrow-resistance: 15    # Skeleton, Breeze
+  slow-resistance: 25     # Warden
+  dodge: 10               # Enderman
+  toughness: 10           # Evoker
 
 # When a team hasn't been sent any mobs for this long, some zombies come so that it can still earn gold. Nobody gets EXP for them.
 pity-mobs:
-  after-seconds: 60     # 0 turns them off
+  after-seconds: 0      # 0 turns them off; 60 is a good start
   count: 5
   gold: 100             # for all of them together
   gold-per-minute: 40   # this much more for every minute the match has lasted

@@ -120,6 +120,28 @@ public class GameManager {
                 .contains(tier);
     }
 
+    /** Whether the player has unlocked every tier of this mob. Tiers can only be unlocked in order. */
+    public boolean isMastered(UUID playerId, String chain) {
+        return isTierUnlocked(playerId, chain, 5);
+    }
+
+    /** Tells everyone in the match about a mastered mob, so the other team can change its towers. */
+    public void announceMastery(Player player, String chain) {
+        Match match = playerToMatch.get(player.getUniqueId());
+        com.pauljang.towerDefense.entities.Mastery buff = com.pauljang.towerDefense.entities.Mastery.of(chain);
+        if (match == null || buff == null) return;
+        match.logEvent("mob_mastery", "player", player.getUniqueId().toString(), "mob", chain, "buff", buff.name().toLowerCase());
+        String mob = plugin.getMobManager().getChainDisplayName(chain);
+        for (UUID id : match.getPlayers()) {
+            Player p = playerIn(match, id);
+            if (p == null) continue;
+            boolean own = p.equals(player);
+            p.sendMessage(ChatColor.GOLD + "" + ChatColor.BOLD + "[Mastery] " + ChatColor.YELLOW + (own ? "You" : player.getName()) + " mastered the "
+                    + mob + "! " + ChatColor.WHITE + "All mobs " + (own ? "you" : "they") + " send from now on " + buff.describe(1) + ".");
+            p.playSound(p.getLocation(), own ? Sound.UI_TOAST_CHALLENGE_COMPLETE : Sound.BLOCK_NOTE_BLOCK_BELL, 0.8f, 1.0f);
+        }
+    }
+
     public void unlockTier(UUID playerId, String chain, int tier) {
         playerUnlockedTiers
                 .computeIfAbsent(playerId, k -> new HashMap<>())
@@ -133,6 +155,11 @@ public class GameManager {
 
     public void startMatch(List<UUID> playerIds, com.pauljang.towerDefense.data.MapManager.MapData mapData,
                            Difficulty difficulty) {
+        startMatch(playerIds, mapData, difficulty, MatchMode.STANDARD);
+    }
+
+    public void startMatch(List<UUID> playerIds, com.pauljang.towerDefense.data.MapManager.MapData mapData,
+                           Difficulty difficulty, MatchMode mode) {
         // Match-server orchestration: when enabled, this lobby does not run the match in-process — it
         // provisions an ephemeral container and signals the proxy to route the players there instead of
         // cloning the world locally below. Default-off, so the classic single-server flow is unchanged.
@@ -140,7 +167,7 @@ public class GameManager {
             String matchId = java.util.UUID.randomUUID().toString().substring(0, 8);
             plugin.getLogger().info("[orchestration] delegating match " + matchId + " (" + mapData.getId()
                     + ") to a container for " + playerIds.size() + " player(s)");
-            orchestration.provisionAndRoute(matchId, mapData.getId(), mapData.isSinglePlayer(), playerIds);
+            orchestration.provisionAndRoute(matchId, mapData.getId(), mapData.isSinglePlayer(), mode.name(), playerIds);
             return;
         }
         // Finished matches linger so players can read their stats. Tear them down before loading a new
@@ -151,6 +178,7 @@ public class GameManager {
         Match match = new Match(plugin, mapData);
         // Set before any addPlayer call so starting gold is scaled for the chosen difficulty.
         match.setDifficulty(difficulty);
+        match.setMode(mode);
         activeMatches.put(match.getMatchId(), match);
 
         // The singleton subsystems (tower firing in TowerManager, mob combat/gold in MobListener,
@@ -402,6 +430,7 @@ public class GameManager {
                             ChatColor.YELLOW + "Place towers — mobs unlock in 10s!", 5, 60, 10);
                     p.sendMessage(ChatColor.GREEN + "Build phase! You have " + ChatColor.YELLOW + "10 seconds"
                             + ChatColor.GREEN + " to place towers before mobs can be sent.");
+                    explainMode(match, p);
                 }
 
                 // Grace-end: start the match clock, lift the mob-spawn block, and (single-player) kick off
@@ -562,6 +591,7 @@ public class GameManager {
     private void startMatchServerMatch(com.pauljang.towerDefense.data.MapManager.MapData mapData) {
         Match match = new Match(plugin, mapData);
         match.setDifficulty(Difficulty.NORMAL);
+        if (MatchMode.BLITZ.name().equals(System.getenv("TD_MATCH_MODE"))) match.setMode(MatchMode.BLITZ);
         activeMatches.put(match.getMatchId(), match);
         // STARTING (not ACTIVE) keeps the singleton tower/mob/economy tickers dormant until the first
         // routed player actually arrives and wakes the match.
@@ -735,6 +765,10 @@ public class GameManager {
                     + " build-phase grace ended; clocks started.");
         }, graceTicks);
 
+        for (UUID id : match.getPlayers()) {
+            Player p = playerIn(match, id);
+            if (p != null) explainMode(match, p);
+        }
         plugin.getLogger().info("[match-server] match " + match.getMatchId() + " is now ACTIVE (10s build-phase grace).");
     }
 
@@ -903,6 +937,8 @@ public class GameManager {
      * is no other team, so the defender gets it.
      */
     public void rewardKill(Match match, String arena, int gold, int exp, UUID sender) {
+        gold = goldEarned(gold);
+        exp = expEarned(exp);
         List<Player> defenders = getTeam(match, arena);
         share(defenders, gold, (player, part) -> addGold(player.getUniqueId(), part, false));
         defenders.forEach(player -> recordMobKilled(player.getUniqueId()));
@@ -914,6 +950,39 @@ public class GameManager {
             share(alone ? defenders : getTeam(match, "1".equals(arena) ? "2" : "1"), exp,
                     (player, part) -> addExp(player.getUniqueId(), part));
         }
+    }
+
+    /** The mode of the match on this server. Only one runs at a time. */
+    private MatchMode getMode() {
+        return activeMatches.values().stream().filter(m -> !finishedMatches.contains(m.getMatchId()))
+                .map(Match::getMode).findFirst().orElse(MatchMode.STANDARD);
+    }
+
+    /**
+     * What a kill, a Gold Tower or the gold generator pays in the current match: more in Blitz. Refunds, gold from
+     * teammates and the jackpot don't go through here, so nobody can earn by selling and rebuilding.
+     */
+    public int goldEarned(int amount) {
+        return getMode() == MatchMode.BLITZ ? (int) Math.round(amount * plugin.getConfig().getDouble("blitz.gold-multiplier")) : amount;
+    }
+
+    /** What a killed mob pays in EXP in the current match: more in Blitz. */
+    public int expEarned(int amount) {
+        return getMode() == MatchMode.BLITZ ? (int) Math.round(amount * plugin.getConfig().getDouble("blitz.exp-multiplier")) : amount;
+    }
+
+    /** Reminds the player of Blitz's rules when the match begins. */
+    private void explainMode(Match match, Player player) {
+        if (match.getMode() != MatchMode.BLITZ) return;
+        player.sendMessage(ChatColor.GOLD + "" + ChatColor.BOLD + "Blitz! " + ChatColor.YELLOW + blitzEarnings()
+                + ", and Armageddon begins after " + armageddonMinutes(match) + " minutes.");
+    }
+
+    /** Such as "x2 gold and x2 EXP". */
+    private String blitzEarnings() {
+        java.text.DecimalFormat number = new java.text.DecimalFormat("0.##");
+        return "x" + number.format(plugin.getConfig().getDouble("blitz.gold-multiplier")) + " gold and x"
+                + number.format(plugin.getConfig().getDouble("blitz.exp-multiplier")) + " EXP";
     }
 
     /** Splits an amount evenly. What is left over goes to random players, so it evens out over many kills. */
@@ -1632,29 +1701,30 @@ public class GameManager {
         }
         gui.setItem(11, singlePlayerItem);
 
-        // Slot 15: Multiplayer Queue
-        QueueManager queue = plugin.getQueueManager();
-        org.bukkit.inventory.ItemStack multiplayerItem = new org.bukkit.inventory.ItemStack(org.bukkit.Material.DIAMOND_SWORD);
-        org.bukkit.inventory.meta.ItemMeta multiplayerMeta = multiplayerItem.getItemMeta();
-        if (multiplayerMeta != null) {
-            multiplayerMeta.setDisplayName(ChatColor.RED + "" + ChatColor.BOLD + "Multiplayer");
-            java.util.List<String> lore = new java.util.ArrayList<>();
-            lore.add(ChatColor.GRAY + "Play against other players!");
-            lore.add("");
-            lore.add(ChatColor.YELLOW + "• 2 to " + queue.getMaxPlayers() + " players, split into two teams");
-            lore.add(ChatColor.YELLOW + "• Starts " + queue.getWaitSeconds() + " seconds after the first player joins");
-            lore.add(ChatColor.YELLOW + "• Each new player adds a little time");
-            lore.add(ChatColor.YELLOW + "• Vote for your map and pick your team");
-            lore.add("");
-            lore.add(ChatColor.WHITE + "Waiting: " + queue.getQueuedCount() + "/" + queue.getMaxPlayers()
-                    + (queue.getQueuedCount() > 0 && queue.getSecondsLeft() > 0 ? " (starts in " + queue.getSecondsLeft() + "s)" : ""));
-            lore.add(ChatColor.GREEN + "Click to join or leave the Multiplayer queue!");
-            multiplayerMeta.setLore(lore);
-            multiplayerItem.setItemMeta(multiplayerMeta);
-        }
-        gui.setItem(15, multiplayerItem);
+        gui.setItem(13, multiplayerButton(MatchMode.BLITZ, org.bukkit.Material.BLAZE_POWDER, ChatColor.GOLD, "Short, fast matches!",
+                blitzEarnings(), "Armageddon begins after " + plugin.getConfig().getInt("blitz.armageddon-minutes") + " minutes"));
+        gui.setItem(15, multiplayerButton(MatchMode.STANDARD, org.bukkit.Material.DIAMOND_SWORD, ChatColor.RED, "Long matches with time to build!",
+                "Normal gold and EXP", plugin.getConfig().getBoolean("game.armageddon-automatic")
+                        ? "Armageddon begins after " + plugin.getConfig().getInt("game.armageddon-minutes") + " minutes"
+                        : "Armageddon only if players vote for it"));
 
         player.openInventory(gui);
+    }
+
+    /** The button for one of the two multiplayer queues. */
+    private org.bukkit.inventory.ItemStack multiplayerButton(MatchMode mode, org.bukkit.Material icon, ChatColor color, String summary, String... rules) {
+        QueueManager queue = plugin.getQueueManager();
+        int waiting = queue.getQueuedCount(mode), seconds = queue.getSecondsLeft(mode);
+        java.util.List<String> lore = new java.util.ArrayList<>();
+        lore.add(ChatColor.GRAY + summary);
+        lore.add("");
+        for (String rule : rules) lore.add(ChatColor.YELLOW + "• " + rule);
+        lore.add(ChatColor.YELLOW + "• 2 to " + queue.getMaxPlayers() + " players, split into two teams");
+        lore.add(ChatColor.YELLOW + "• Vote for your map and pick your team");
+        lore.add("");
+        lore.add(ChatColor.WHITE + "Waiting: " + waiting + "/" + queue.getMaxPlayers() + (waiting > 0 && seconds > 0 ? " (starts in " + seconds + "s)" : ""));
+        lore.add(ChatColor.GREEN + "Click to join or leave the " + mode.getDisplayName() + " queue!");
+        return createCustomGUIItem(icon, color + "" + ChatColor.BOLD + "Multiplayer: " + mode.getDisplayName(), lore);
     }
 
     public void checkGameStartConditions() {
@@ -2036,7 +2106,7 @@ public class GameManager {
 
     /**
      * Per-second Armageddon driver for one match: announces the 5-minute chat countdown, triggers the
-     * mode at {@link #armageddonMinutes()}, and once active makes the Wither bosses fire skulls
+     * mode at {@link #armageddonMinutes}, and once active makes the Wither bosses fire skulls
      * that permanently disable towers.
      */
     private void tickArmageddon(Match match) {
@@ -2052,12 +2122,12 @@ public class GameManager {
         }
 
         long elapsed = (GameClock.now() - match.getStartTick()) / GameClock.TICKS_PER_SECOND;
-        if (!isArmageddonAutomatic()) {
+        if (!isArmageddonAutomatic(match)) {
             askForArmageddonVotes(match, elapsed);
             return;
         }
 
-        long remaining = armageddonMinutes() * 60L - elapsed;
+        long remaining = armageddonMinutes(match) * 60L - elapsed;
 
         if (remaining <= 0) {
             triggerArmageddon(match);
@@ -2101,7 +2171,7 @@ public class GameManager {
     /** From {@code armageddon-minutes} on, opens the vote for everyone who hasn't voted yet, and again every few minutes. */
     private void askForArmageddonVotes(Match match, long elapsedSeconds) {
         int repeat = Math.max(1, plugin.getConfig().getInt("game.armageddon-vote-repeat-minutes")) * 60;
-        if (elapsedSeconds < armageddonMinutes() * 60L + (long) repeat * match.getArmageddonVotesAsked()) return;
+        if (elapsedSeconds < armageddonMinutes(match) * 60L + (long) repeat * match.getArmageddonVotesAsked()) return;
         match.setArmageddonVotesAsked(match.getArmageddonVotesAsked() + 1);
         for (UUID id : match.getPlayers()) {
             Player p = playerIn(match, id);
@@ -2174,13 +2244,13 @@ public class GameManager {
         triggerArmageddon(match);
     }
 
-    /** False if Armageddon only comes when players vote for it. */
-    private boolean isArmageddonAutomatic() {
-        return plugin.getConfig().getBoolean("game.armageddon-automatic");
+    /** False if Armageddon only comes when players vote for it. In Blitz it always comes. */
+    private boolean isArmageddonAutomatic(Match match) {
+        return match.getMode() == MatchMode.BLITZ || plugin.getConfig().getBoolean("game.armageddon-automatic");
     }
 
-    private int armageddonMinutes() {
-        return plugin.getConfig().getInt("game.armageddon-minutes", 25);
+    private int armageddonMinutes(Match match) {
+        return match.getMode() == MatchMode.BLITZ ? plugin.getConfig().getInt("blitz.armageddon-minutes") : plugin.getConfig().getInt("game.armageddon-minutes");
     }
 
     /** Fires the one-time transition into Armageddon mode for a match. */
@@ -2239,9 +2309,9 @@ public class GameManager {
                 if (step != null) step.setBaseValue(1.5); // its large body shouldn't snag on the path
                 wither.getPersistentDataContainer().set(com.pauljang.towerDefense.TDKeys.ARMAGEDDON_WITHER,
                         org.bukkit.persistence.PersistentDataType.BYTE, (byte) 1);
-                // Sieges the castle if it reaches the end of the lane it is marching down.
+                // Never hurts the castle: at the end of the path it starts again.
                 wither.getPersistentDataContainer().set(com.pauljang.towerDefense.TDKeys.CASTLE_DAMAGE,
-                        org.bukkit.persistence.PersistentDataType.INTEGER, 10);
+                        org.bukkit.persistence.PersistentDataType.DOUBLE, 0.0);
                 match.getArmageddonWithers().add(wither.getUniqueId());
             }
         }
@@ -2255,9 +2325,9 @@ public class GameManager {
             p.playSound(p.getLocation(), Sound.ENTITY_WITHER_SPAWN, 1.0f, 1.0f);
             p.sendMessage("");
             p.sendMessage(ChatColor.DARK_RED + "" + ChatColor.BOLD + "============ ARMAGEDDON ============");
-            p.sendMessage(ChatColor.RED + (!isArmageddonAutomatic() || getMatchElapsedSeconds(match) < armageddonMinutes() * 60L
+            p.sendMessage(ChatColor.RED + (!isArmageddonAutomatic(match) || getMatchElapsedSeconds(match) < armageddonMinutes(match) * 60L
                     ? "ARMAGEDDON is here:"
-                    : "The " + armageddonMinutes() + "-minute mark has passed and ARMAGEDDON is here:"));
+                    : "The " + armageddonMinutes(match) + "-minute mark has passed and ARMAGEDDON is here:"));
             p.sendMessage(ChatColor.GRAY + " • Castles above 25% health have been reduced to " + ChatColor.RED + "25%" + ChatColor.GRAY + ".");
             p.sendMessage(ChatColor.GRAY + " • A " + ChatColor.DARK_RED + "Wither boss" + ChatColor.GRAY
                     + " now marches down each lane, firing skulls that " + ChatColor.RED + "disable towers" + ChatColor.GRAY + " until you pay to repair them.");
@@ -2725,7 +2795,7 @@ public class GameManager {
 
     /** Ticks between two refreshes; 0 if spells never come back. */
     private long getSpellRefreshTicks() {
-        return GameClock.seconds(plugin.getConfig().getInt("spells.refresh-minutes") * 60);
+        return GameClock.seconds(plugin.getConfig().getInt(getMode() == MatchMode.BLITZ ? "blitz.spell-refresh-minutes" : "spells.refresh-minutes") * 60);
     }
 
     /** Gives everyone in the match all their spells back every few minutes, counted from the end of the build phase. */
@@ -3128,12 +3198,12 @@ public class GameManager {
     public int getPlayerIncomeRate(java.util.UUID uuid) {
         int genLevel = getGoldGenLevel(uuid);
         String key = "upgrades.gold-gen.level" + genLevel + "-income";
-        return switch (genLevel) {
+        return goldEarned(switch (genLevel) {
             case 2 -> plugin.getConfig().getInt(key, 20);
             case 3 -> plugin.getConfig().getInt(key, 50);
             case 4 -> plugin.getConfig().getInt(key, 100);
             default -> plugin.getConfig().getInt("upgrades.gold-gen.level1-income", 5);
-        };
+        });
     }
 
 
@@ -3313,7 +3383,7 @@ public class GameManager {
             int nextCost = goldLvl == 1 ? plugin.getConfig().getInt("upgrades.gold-gen.upgrade-costs.level2", 100) : goldLvl == 2 ? plugin.getConfig().getInt("upgrades.gold-gen.upgrade-costs.level3", 300) : plugin.getConfig().getInt("upgrades.gold-gen.upgrade-costs.level4", 600);
             int nextRate = goldLvl == 1 ? plugin.getConfig().getInt("upgrades.gold-gen.level2-income", 20) : goldLvl == 2 ? plugin.getConfig().getInt("upgrades.gold-gen.level3-income", 50) : plugin.getConfig().getInt("upgrades.gold-gen.level4-income", 100);
             genLore.add(ChatColor.GREEN + "Upgrade to Level " + (goldLvl + 1) + ":");
-            genLore.add(ChatColor.GRAY + " - Rate: " + nextRate + " Gold/sec");
+            genLore.add(ChatColor.GRAY + " - Rate: " + goldEarned(nextRate) + " Gold/sec");
             genLore.add(ChatColor.GOLD + " - Cost: " + ChatColor.YELLOW + nextCost + " TD EXP");
             genLore.add("");
             genLore.add(ChatColor.YELLOW + "Click to upgrade!");
@@ -3474,8 +3544,8 @@ public class GameManager {
         Match voteMatch = playerToMatch.get(uuid);
         if (voteMatch != null && !voteMatch.getMapData().isSinglePlayer() && !voteMatch.isArmageddonActive()) {
             java.util.List<String> voteLore = new java.util.ArrayList<>();
-            voteLore.add(ChatColor.GRAY + (isArmageddonAutomatic()
-                    ? "Start Armageddon now instead of at " + armageddonMinutes() + " minutes."
+            voteLore.add(ChatColor.GRAY + (isArmageddonAutomatic(voteMatch)
+                    ? "Start Armageddon now instead of at " + armageddonMinutes(voteMatch) + " minutes."
                     : "Armageddon only starts if players vote for it."));
             voteLore.add(ChatColor.GRAY + "Needs more than half of the players,");
             voteLore.add(ChatColor.GRAY + "with at least one from each team.");

@@ -77,6 +77,7 @@ public final class MatchLog {
                 "map", match.getMapData().getId(),
                 "single_player", match.getMapData().isSinglePlayer(),
                 "difficulty", match.getDifficulty().name(),
+                "mode", match.getMode().name(),
                 "castle_health", match.getArenaHealth(),
                 "players", players);
         log.snapshotTask = Bukkit.getScheduler().runTaskTimer(plugin, log::snapshot, 0L, SNAPSHOT_INTERVAL_TICKS);

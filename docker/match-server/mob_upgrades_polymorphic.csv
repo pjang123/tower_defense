@@ -14,11 +14,11 @@ Skeleton,2,SKELETON,435,1.0,292,1.2,66,None,ZOMBIE_HORSE,None,None
 Skeleton,3,SKELETON,670,1.0,472,1.2,72,None,SKELETON_HORSE,None,None
 Skeleton,4,WITHER_SKELETON,1040,2.0,742,1.2,80,"FIRE",ZOMBIE_HORSE,None,None
 Skeleton,5,WITHER_SKELETON,1581,2.5,1170,0.9,80,"FIRE",SKELETON_HORSE,None,None
-Creeper,1,CREEPER,450,1.0,900,1.2,45,None,None,None,None
-Creeper,2,CREEPER,540,1.0,1260,1.2,49,None,None,None,Regenerates Health
-Creeper,3,CREEPER,616,1.0,1764,1.2,54,None,PIG,None,Regenerates Health
-Creeper,4,CREEPER,699,1.8,2470,0.9,60,None,COW,None,Regenerates Health
-Creeper,5,CREEPER,793,2.5,3458,0.9,66,None,None,None,"Spawns in Charged state, Regenerates Health"
+Creeper,1,CREEPER,450,10.0,900,1.2,45,None,None,None,None
+Creeper,2,CREEPER,540,15.0,1260,1.2,49,None,None,None,Regenerates Health
+Creeper,3,CREEPER,616,20.0,1764,1.2,54,None,PIG,None,Regenerates Health
+Creeper,4,CREEPER,699,30.0,2470,0.9,60,None,COW,None,Regenerates Health
+Creeper,5,CREEPER,793,40.0,3458,0.9,66,None,None,None,"Spawns in Charged state, Regenerates Health"
 Silverfish,1,SILVERFISH,120,1.0,360,1.6,18,"ARCHER, POISON, ICE",None,None,None
 Silverfish,2,SILVERFISH,144,1.0,504,1.6,19,"ARCHER, POISON, ICE",None,None,None
 Silverfish,3,SILVERFISH,163,1.0,706,1.6,19,"ARCHER, POISON, ICE",None,None,None

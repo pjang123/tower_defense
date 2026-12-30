@@ -109,6 +109,7 @@ public final class DockerMatchProvisioner implements MatchProvisioner {
         }
         cmd.add("-e"); cmd.add("TD_MATCH_ID=" + request.matchId());
         cmd.add("-e"); cmd.add("TD_MAP_ID=" + request.mapId());
+        cmd.add("-e"); cmd.add("TD_MATCH_MODE=" + request.mode());
         // The routed roster (comma-separated UUIDs), so the match server can pre-assign teams and wait
         // for everyone to arrive before starting rather than activating on the first join.
         if (!request.players().isEmpty()) {

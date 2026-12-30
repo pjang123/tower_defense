@@ -19,7 +19,7 @@ A tower defense gamemode for Minecraft (Paper 26.4.1). Mobs march down a path to
 
 ## Game modes
 
-Pick a mode from the lobby menu.
+Pick a mode from the lobby menu: **Single Player**, **Multiplayer: Blitz** or **Multiplayer: Standard**.
 
 | | Single Player | Multiplayer |
 |---|---|---|
@@ -38,7 +38,18 @@ Pick a mode from the lobby menu.
 | Normal | 100% | 100% |
 | Hard | 150% | 75% |
 
-**Multiplayer** has one queue for everyone, for 2 to 8 players. The match starts 30 seconds after the first player joins, and each new player adds 10 seconds. A full queue starts right away. The players are split into two teams, and with an odd number one team has an extra player. In teams of two or more:
+**Multiplayer comes in two kinds:**
+
+| | Blitz | Standard |
+|---|---|---|
+| Made for | Short, fast matches | Long matches with time to build |
+| Gold and EXP | Doubled | Normal |
+| Armageddon | Begins by itself after 20 minutes, or earlier if players vote for it | Only if players vote for it |
+| Spells come back | Every 5 minutes | Every 10 minutes |
+
+In Blitz, kills, Gold Towers and the gold generator all pay double. Selling a tower still pays back half of its price, and the jackpot stays at 1,000,000. The numbers are in `config.yml` under `blitz`.
+
+Blitz and Standard each have their own queue and their own map vote, for 2 to 8 players. The match starts 30 seconds after the first player joins, and each new player adds 10 seconds. A full queue starts right away. The players are split into two teams, and with an odd number one team has an extra player. In teams of two or more:
 
 - **Pick your team** (Blue or Red) during the map vote. Anyone who doesn't pick gets a free place.
 - **You share** a castle, a path and its plots with your teammates. Gold, EXP, upgrades and unlocked mobs are your own.
@@ -97,7 +108,7 @@ Costs are the price to build. Every tower can be upgraded after that.
 |---|---|---|---|
 | **Archer** | 100 | 3 | Long range, steady single-target arrows at the first mob in range. |
 | **Prismarine** | 125 | 3 | Slows every mob in its radius. |
-| **Chorus** | 135 | 3 | Teleports the leading mobs backwards along the path: 2, 3 and 6 at once at levels 1 to 3. Slow to recharge, and Redstone Towers don't speed it up. |
+| **Chorus** | 135 | 3 | Teleports the leading mobs backwards along the path: 1, 3 and 5 at once at levels 1 to 3. Slow to recharge, and Redstone Towers don't speed it up. |
 | **Poison** | 150 | 3 | Poisons every mob in its radius (damage over time). |
 | **Fire** | 175 | 3 | Sets every mob in its radius on fire (damage over time). |
 | **Redstone** | 200 | 3 | Doesn't attack. Nearby towers fire 30% faster, except Chorus Towers. |
@@ -130,7 +141,7 @@ There are 18 kinds of mob, each with 5 tiers. Higher tiers have more health, hit
 |---|---|
 | Zombie, Skeleton, Silverfish, Zombie Pigman | None: the bread and butter of every wave |
 | Spider | Invisible at high tiers |
-| Creeper | Regenerates health. At tier 5 it spawns charged, and its death blast knocks out nearby towers |
+| Creeper | Explodes at the castle: one hard hit of 30, 45, 60, 90 or 120 damage by tier. Regenerates health from tier 2. At tier 5 it spawns charged, and its death blast knocks out nearby towers |
 | Blaze | Flies; immune to fire |
 | Witch | Heals the mobs around it, except other Witches, every 30 seconds: 5, 10, 20, 35 or 50 health at tiers 1 to 5 |
 | Slime | Splits into smaller slimes when it dies (more splits at higher tiers) |
@@ -157,9 +168,25 @@ In multiplayer, the mobs attacking you come from the other team, and yours go to
 3. Queue them up: left-click adds 1, shift+left-click adds 5. Right-click (or shift+right-click) takes them back out and refunds the gold.
 4. Hit **send** to spawn everything you queued on your opponent's path, one mob a second. **Express Delivery** sends them all at the same moment for 10% extra.
 
-Sending mobs costs gold, but when the other team kills them, **you** earn the EXP. Higher mob tiers are locked at first; spend EXP to unlock them.
+Sending mobs costs gold, but when the other team kills them, **you** earn the EXP. Higher mob tiers are locked at first; spend EXP to unlock them: 300, 800, 1,800 and 3,600 for tiers 2 to 5.
 
-A team that hasn't been sent any mobs for a minute gets 5 zombies, so it can still earn gold. They are worth more the longer the match lasts, and nobody gets EXP for them.
+### Mob Mastery
+
+Unlock all 5 tiers of a mob, and **every mob you send** gets a buff for the rest of the match. The same buff from several mobs adds up. Everyone in the match is told, so the other team can change its towers. The buffs are yours alone: your teammates' mobs don't get them.
+
+| Master this mob | All mobs you send... |
+|---|---|
+| Zombie, Slime, Hoglin, Giant | have 15% more health |
+| Spider, Silverfish, Endermite, Vex | walk 8% faster |
+| Creeper, Ravager, Zombie Pigman | do 30% more damage to castles |
+| Blaze | take 25% less damage from Fire Towers |
+| Witch | take 25% less damage from Poison Towers |
+| Skeleton, Breeze | take 15% less damage from Archer and Turret Towers |
+| Warden | are slowed and frozen 25% less |
+| Enderman | dodge 10% of all tower hits |
+| Evoker | take 10% less damage from everything |
+
+The book in a mob's tier menu shows its buff and all the buffs you have. The percentages are in `config.yml` under `mob-mastery`.
 
 ## Spells and sabotage
 
@@ -206,6 +233,8 @@ When a multiplayer match drags on, the players can vote to start **Armageddon**.
 
 Armageddon doesn't start without enough votes unless `armageddon-automatic` is `true` in `config.yml`. Then it begins by itself after 30 minutes, with a countdown for the last 5.
 
+In Blitz, Armageddon always begins by itself after 20 minutes, with the same countdown.
+
 From there, it's a race to see whose castle falls first. Single player has no Armageddon.
 
 ## Commands
@@ -237,13 +266,13 @@ when the match goes live (the start of the build phase).
 
 | Event | What it records |
 |---|---|
-| `match_start` | Format version, map, difficulty, castle health and players |
+| `match_start` | Format version, map, mode, difficulty, castle health and players |
 | `build_phase_end` | Mobs can now be sent |
 | `snapshot` | Every 5 seconds: wave, castle health, living mobs per arena, and each player's gold, XP and totals |
 | `wave_start` | Wave number (single-player) |
 | `castle_damage` | Arena hit, damage, health left and which mob did it |
 | `tower_place`, `tower_upgrade`, `tower_sell`, `tower_targeting`, `tower_reenable` | Tower decisions |
-| `mob_unlock`, `mob_queue`, `mob_dequeue`, `mob_queue_clear`, `mob_send` | Mob decisions |
+| `mob_unlock`, `mob_mastery`, `mob_queue`, `mob_dequeue`, `mob_queue_clear`, `mob_send` | Mob decisions |
 | `spell_cast`, `player_upgrade` | Spells and gear upgrades |
 | `gold_send` | Gold sent to a teammate |
 | `armageddon_vote` | A vote to start Armageddon early, given or taken back |

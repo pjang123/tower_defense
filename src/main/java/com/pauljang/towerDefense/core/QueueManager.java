@@ -16,15 +16,10 @@ import java.util.*;
 public class QueueManager {
     private final TowerDefense plugin;
     private final List<UUID> singlePlayerQueue = new ArrayList<>();
-    // Everyone waiting for a multiplayer match, first come first served.
-    private final List<UUID> multiplayerQueue = new ArrayList<>();
-    // Seconds until the match vote starts. At 0 it starts as soon as there are two players and room for a match.
-    private int secondsLeft;
-    private BukkitRunnable countdown;
-    // Players who already added time to this countdown, so leaving and rejoining can't stretch it.
-    private final Set<UUID> addedTime = new HashSet<>();
-    // Players whose current vote or match came from the queue, to put them back if it is cancelled.
-    private final Set<UUID> cameFromQueue = new HashSet<>();
+    // Blitz and Standard each have a queue with a countdown of its own.
+    private final Map<MatchMode, Line> lines = new EnumMap<>(MatchMode.class);
+    // Players whose current vote or match came from a queue, to put them back into it if it is cancelled.
+    private final Map<UUID, MatchMode> cameFromQueue = new HashMap<>();
 
     private final Map<UUID, VotingSession> activeVotes = new HashMap<>();
     // Single-player players who have won a map vote and are picking a difficulty before the match starts.
@@ -32,6 +27,7 @@ public class QueueManager {
 
     public QueueManager(TowerDefense plugin) {
         this.plugin = plugin;
+        for (MatchMode mode : MatchMode.values()) lines.put(mode, new Line(mode));
     }
 
     /** The most players one multiplayer match can have. A queue this long starts without waiting. */
@@ -48,13 +44,13 @@ public class QueueManager {
         return Math.max(0, plugin.getConfig().getInt("game.queue-extra-seconds", 10));
     }
 
-    public int getQueuedCount() {
-        return multiplayerQueue.size();
+    public int getQueuedCount(MatchMode mode) {
+        return lines.get(mode).players.size();
     }
 
-    /** Seconds until the multiplayer vote starts. Only means something while someone is queued. */
-    public int getSecondsLeft() {
-        return secondsLeft;
+    /** Seconds until this queue's vote starts. Only means something while someone is queued. */
+    public int getSecondsLeft(MatchMode mode) {
+        return lines.get(mode).secondsLeft;
     }
 
     /** Tells a player who is already being placed into a game that they can't queue. */
@@ -77,8 +73,13 @@ public class QueueManager {
     /** Takes a player out of every queue. Returns true if they were in one. */
     public boolean leaveQueues(UUID uuid) {
         boolean left = singlePlayerQueue.remove(uuid);
-        left |= multiplayerQueue.remove(uuid);
-        if (multiplayerQueue.isEmpty()) stopCountdown();
+        for (Line line : lines.values()) {
+            if (!line.players.remove(uuid)) continue;
+            left = true;
+            if (line.players.isEmpty()) line.stopCountdown();
+            Player player = Bukkit.getPlayer(uuid);
+            if (player != null) line.tell(ChatColor.YELLOW + player.getName() + " left the queue." + line.count());
+        }
         return left;
     }
 
@@ -98,80 +99,139 @@ public class QueueManager {
         tellIfWaiting(player);
     }
 
-    /** Joins or leaves the multiplayer queue. */
-    public void toggleMultiplayerQueue(Player player) {
+    /** Joins or leaves the Blitz or the Standard queue. Joining one leaves the other. */
+    public void toggleMultiplayerQueue(Player player, MatchMode mode) {
         if (cannotQueue(player)) return;
         UUID uuid = player.getUniqueId();
-        if (multiplayerQueue.contains(uuid)) {
+        Line line = lines.get(mode);
+        if (line.players.contains(uuid)) {
             leaveQueues(uuid);
             removeVoteItem(player);
-            player.sendMessage(ChatColor.YELLOW + "You left the Multiplayer queue.");
-            tellQueue(ChatColor.YELLOW + player.getName() + " left the queue. (" + multiplayerQueue.size() + "/" + getMaxPlayers() + ")");
+            player.sendMessage(ChatColor.YELLOW + "You left the " + mode.getDisplayName() + " queue.");
             return;
         }
         leaveQueues(uuid);
-        boolean first = multiplayerQueue.isEmpty();
-        multiplayerQueue.add(uuid);
-        if (first) {
-            startCountdown(getWaitSeconds());
-            addedTime.add(uuid);
-        } else if (addedTime.add(uuid)) {
-            secondsLeft += getExtraSeconds();
-        }
-        giveVoteItem(player);
-        String count = " (" + multiplayerQueue.size() + "/" + getMaxPlayers() + ")";
-        for (UUID id : multiplayerQueue) {
-            Player p = Bukkit.getPlayer(id);
-            if (p == null) continue;
-            p.sendMessage(ChatColor.GREEN + (id.equals(uuid) ? "You" : player.getName()) + " joined the Multiplayer queue!" + count);
-            if (multiplayerQueue.size() < getMaxPlayers()) {
-                p.sendMessage(ChatColor.GRAY + (first ? "Waiting " + secondsLeft + " seconds for more players."
-                        : "Starting in " + secondsLeft + " seconds."));
-            }
-        }
-        plugin.getLogger().info(player.getName() + " joined the Multiplayer queue." + count);
+        line.join(player);
         checkQueues();
         tellIfWaiting(player);
     }
 
-    private void tellQueue(String message) {
-        for (UUID id : multiplayerQueue) {
-            Player p = Bukkit.getPlayer(id);
-            if (p != null) p.sendMessage(message);
-        }
-    }
+    /** Everyone waiting for a match of one mode, first come first served. */
+    private class Line {
+        private final MatchMode mode;
+        private final List<UUID> players = new ArrayList<>();
+        // Seconds until the map vote starts. At 0 it starts as soon as there are two players and room for a match.
+        private int secondsLeft;
+        private BukkitRunnable countdown;
+        // Players who already added time to this countdown, so leaving and rejoining can't stretch it.
+        private final Set<UUID> addedTime = new HashSet<>();
+        // When this queue's turn comes: if both could start a match, the one that has waited longest goes first.
+        private long waitingSince;
 
-    /** Begins a new countdown for the players in the queue. */
-    private void startCountdown(int seconds) {
-        stopCountdown();
-        secondsLeft = seconds;
-        countdown = new BukkitRunnable() {
-            @Override
-            public void run() {
-                if (secondsLeft > 0) secondsLeft--;
-                checkQueues();
-                if (countdown == this) showCountdown();
+        private Line(MatchMode mode) {
+            this.mode = mode;
+        }
+
+        private String count() {
+            return " (" + players.size() + "/" + getMaxPlayers() + ")";
+        }
+
+        private boolean isReady() {
+            return players.size() >= getMaxPlayers() || (players.size() >= 2 && secondsLeft <= 0);
+        }
+
+        private void join(Player player) {
+            UUID uuid = player.getUniqueId();
+            boolean first = players.isEmpty();
+            players.add(uuid);
+            if (first) {
+                startCountdown(getWaitSeconds());
+                addedTime.add(uuid);
+            } else if (addedTime.add(uuid)) {
+                secondsLeft += getExtraSeconds();
             }
-        };
-        countdown.runTaskTimer(plugin, 20L, 20L);
-    }
-
-    private void stopCountdown() {
-        if (countdown != null) countdown.cancel();
-        countdown = null;
-        addedTime.clear();
-    }
-
-    /** Shows everyone in the queue, above their hotbar, what they are waiting for. */
-    private void showCountdown() {
-        String players = ChatColor.GRAY + " (" + multiplayerQueue.size() + "/" + getMaxPlayers() + " players)";
-        String text = secondsLeft > 0 ? ChatColor.GREEN + "Match starts in " + secondsLeft + "s"
-                : multiplayerQueue.size() < 2 ? ChatColor.YELLOW + "Waiting for another player"
-                : ChatColor.YELLOW + "Waiting for the current match to end";
-        for (UUID id : multiplayerQueue) {
-            Player p = Bukkit.getPlayer(id);
-            if (p != null) p.sendActionBar(net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer.legacySection().deserialize(text + players));
+            giveVoteItem(player);
+            for (UUID id : players) {
+                Player p = Bukkit.getPlayer(id);
+                if (p == null) continue;
+                p.sendMessage(ChatColor.GREEN + (id.equals(uuid) ? "You" : player.getName()) + " joined the " + mode.getDisplayName() + " queue!" + count());
+                if (players.size() < getMaxPlayers()) {
+                    p.sendMessage(ChatColor.GRAY + (first ? "Waiting " + secondsLeft + " seconds for more players."
+                            : "Starting in " + secondsLeft + " seconds."));
+                }
+            }
+            plugin.getLogger().info(player.getName() + " joined the " + mode.getDisplayName() + " queue." + count());
         }
+
+        private void tell(String message) {
+            for (UUID id : players) {
+                Player p = Bukkit.getPlayer(id);
+                if (p != null) p.sendMessage(message);
+            }
+        }
+
+        /** Begins a new countdown for the players in this queue. */
+        private void startCountdown(int seconds) {
+            stopCountdown();
+            secondsLeft = seconds;
+            waitingSince = GameClock.now();
+            countdown = new BukkitRunnable() {
+                @Override
+                public void run() {
+                    if (secondsLeft > 0) secondsLeft--;
+                    checkQueues();
+                    if (countdown == this) showCountdown();
+                }
+            };
+            countdown.runTaskTimer(plugin, 20L, 20L);
+        }
+
+        private void stopCountdown() {
+            if (countdown != null) countdown.cancel();
+            countdown = null;
+            addedTime.clear();
+        }
+
+        /** Shows everyone in this queue, above their hotbar, what they are waiting for. */
+        private void showCountdown() {
+            String waiting = ChatColor.GRAY + " (" + players.size() + "/" + getMaxPlayers() + " players)";
+            String text = secondsLeft > 0 ? ChatColor.GREEN + mode.getDisplayName() + " match starts in " + secondsLeft + "s"
+                    : players.size() < 2 ? ChatColor.YELLOW + "Waiting for another " + mode.getDisplayName() + " player"
+                    : ChatColor.YELLOW + "Waiting for the current match to end";
+            for (UUID id : players) {
+                Player p = Bukkit.getPlayer(id);
+                if (p != null) p.sendActionBar(net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer.legacySection().deserialize(text + waiting));
+            }
+        }
+
+        /** Starts a vote with the players at the front of the queue. Anyone left over gets a new countdown. */
+        private void start() {
+            List<UUID> first = players.subList(0, Math.min(players.size(), getMaxPlayers()));
+            List<UUID> ids = new ArrayList<>(first);
+            first.clear();
+            stopCountdown();
+            if (!players.isEmpty()) {
+                startCountdown(getWaitSeconds());
+                addedTime.addAll(players);
+            }
+            for (UUID id : ids) cameFromQueue.put(id, mode);
+            startVoting(ids, false, mode);
+        }
+
+        /** Puts a player whose match was cancelled back at the front. They already waited once, so a short countdown is enough. */
+        private void putBack(Player player) {
+            UUID id = player.getUniqueId();
+            if (players.isEmpty()) startCountdown(getExtraSeconds());
+            players.add(0, id);
+            addedTime.add(id);
+            giveVoteItem(player);
+            player.sendMessage(ChatColor.YELLOW + "You're back at the front of the " + mode.getDisplayName() + " queue.");
+        }
+    }
+
+    /** The queues, the one that has waited longest first. */
+    private List<Line> linesByWait() {
+        return lines.values().stream().sorted(Comparator.comparingLong(line -> line.waitingSince)).toList();
     }
 
     private void tellIfWaiting(Player player) {
@@ -227,25 +287,11 @@ public class QueueManager {
     /** Starts the map vote for everyone whose wait is over, as far as the server has room. */
     public void checkQueues() {
         while (!singlePlayerQueue.isEmpty() && canStart()) {
-            startVoting(new ArrayList<>(List.of(singlePlayerQueue.remove(0))), true);
+            startVoting(new ArrayList<>(List.of(singlePlayerQueue.remove(0))), true, MatchMode.STANDARD);
         }
-        while (canStart() && (multiplayerQueue.size() >= getMaxPlayers() || (multiplayerQueue.size() >= 2 && secondsLeft <= 0))) {
-            startFromQueue();
+        for (Line line : linesByWait()) {
+            while (canStart() && line.isReady()) line.start();
         }
-    }
-
-    /** Starts a vote with the players at the front of the queue. Anyone left over gets a new countdown. */
-    private void startFromQueue() {
-        List<UUID> first = multiplayerQueue.subList(0, Math.min(multiplayerQueue.size(), getMaxPlayers()));
-        List<UUID> ids = new ArrayList<>(first);
-        first.clear();
-        stopCountdown();
-        if (!multiplayerQueue.isEmpty()) {
-            startCountdown(getWaitSeconds());
-            addedTime.addAll(multiplayerQueue);
-        }
-        cameFromQueue.addAll(ids);
-        startVoting(ids, false);
     }
 
     /** A player left the server: takes them out of the queues and cancels the vote they were in. */
@@ -265,14 +311,10 @@ public class QueueManager {
         Collections.reverse(back);
         for (UUID id : back) {
             Player p = Bukkit.getPlayer(id);
-            if (!cameFromQueue.remove(id) || p == null) continue; // a duel, or gone
+            MatchMode mode = cameFromQueue.remove(id);
+            if (mode == null || p == null) continue; // a duel, or gone
             leaveQueues(id);
-            // They already waited once, so a short countdown is enough.
-            if (multiplayerQueue.isEmpty()) startCountdown(getExtraSeconds());
-            multiplayerQueue.add(0, id);
-            addedTime.add(id);
-            giveVoteItem(p);
-            p.sendMessage(ChatColor.YELLOW + "You're back at the front of the Multiplayer queue.");
+            lines.get(mode).putBack(p);
         }
         checkQueues();
     }
@@ -289,11 +331,11 @@ public class QueueManager {
             cameFromQueue.remove(uuid);
             removeVoteItem(p);
         }
-        startVoting(new ArrayList<>(List.of(p1.getUniqueId(), p2.getUniqueId())), false);
+        startVoting(new ArrayList<>(List.of(p1.getUniqueId(), p2.getUniqueId())), false, MatchMode.STANDARD);
     }
 
-    private void startVoting(List<UUID> playerIds, boolean singlePlayer) {
-        String mode = singlePlayer ? "Single Player" : "Multiplayer";
+    private void startVoting(List<UUID> playerIds, boolean singlePlayer, MatchMode matchMode) {
+        String mode = singlePlayer ? "Single Player" : "Multiplayer " + matchMode.getDisplayName();
         plugin.getLogger().info("Starting voting for " + mode + " mode with " + playerIds.size() + " players");
 
         List<MapManager.MapData> allMaps = plugin.getMapManager().getAvailableMaps(singlePlayer);
@@ -315,7 +357,7 @@ public class QueueManager {
             options = new ArrayList<>(options.subList(0, VotingSession.MAX_OPTIONS));
         }
 
-        VotingSession session = new VotingSession(playerIds, options, singlePlayer);
+        VotingSession session = new VotingSession(playerIds, options, singlePlayer, matchMode);
         for (UUID id : playerIds) {
             activeVotes.put(id, session);
             Player p = Bukkit.getPlayer(id);
@@ -397,20 +439,25 @@ public class QueueManager {
     }
 
     /**
-     * Admin force-start: immediately begin the multiplayer map vote with whoever is currently queued,
-     * without waiting for the countdown. Returns false if nobody is queued or another match is still
+     * Admin force-start: immediately begin the map vote for the queue that has waited longest,
+     * without waiting for its countdown. Returns false if nobody is queued or another match is still
      * being played.
      */
     public boolean forceStartMultiplayer() {
-        if (multiplayerQueue.isEmpty() || !canStart()) return false;
-        startFromQueue();
-        return true;
+        if (!canStart()) return false;
+        for (Line line : linesByWait()) {
+            if (line.players.isEmpty()) continue;
+            line.start();
+            return true;
+        }
+        return false;
     }
 
     public class VotingSession {
         private final List<UUID> participants;
         private final List<MapManager.MapData> options;
         private final boolean singlePlayer;
+        private final MatchMode mode;
         private final Map<UUID, Integer> votes = new HashMap<>();
         private int timeLeft = 15;
         private BukkitRunnable timerTask;
@@ -420,10 +467,11 @@ public class QueueManager {
         private static final int BLUE_SLOT = 48;
         private static final int RED_SLOT = 50;
 
-        public VotingSession(List<UUID> participants, List<MapManager.MapData> options, boolean singlePlayer) {
+        public VotingSession(List<UUID> participants, List<MapManager.MapData> options, boolean singlePlayer, MatchMode mode) {
             this.participants = participants;
             this.options = options;
             this.singlePlayer = singlePlayer;
+            this.mode = mode;
         }
 
         public void castVote(UUID uuid, int mapIndex) {
@@ -662,7 +710,7 @@ public class QueueManager {
                 }
             }
 
-            plugin.getGameManager().startMatch(inTeamOrder(), winner);
+            plugin.getGameManager().startMatch(inTeamOrder(), winner, Difficulty.NORMAL, mode);
         }
     }
 }

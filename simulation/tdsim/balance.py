@@ -42,7 +42,7 @@ WEAPON_STEP = 0.15
 # Measured in matches: (damage per second, damage per hit) at each level.
 WEAPONS = {"sword": [(6.4, 4), (8, 5), (9.6, 6), (11.2, 7), (12.8, 8)], "bow": [(14, 10.5), (30, 15), (50, 20)]}
 GOLD_LEAD_WINS = (0.55, 0.70)  # how often the player who is ahead on gold halfway should win
-LIMITS = {"tower_damage": (0.6, 1.8), "mob_health": (0.5, 1.6), "mob_damage": (0.4, 2),
+LIMITS = {"tower_damage": (0.6, 1.8), "mob_health": (0.5, 1.6), "mob_damage": (0.4, 6),
           "sword_damage": (0.5, 4), "bow_damage": (0.4, 2.5), "late_income": (0.5, 1.6), "kill_gold": (10, 50)}
 ITEM_LIMITS = (0.6, 1.6)
 NAMES = {"castle_health": "Castle health", "tower_damage": "Tower damage", "mob_health": "Mob health", "mob_damage": "Mob damage",

@@ -25,6 +25,8 @@ public final class TDKeys {
     /** UUID of the player who sent the mob; missing on wave mobs and mobs from gambling towers. */
     public static NamespacedKey SENDER;
     public static NamespacedKey CASTLE_DAMAGE;
+    /** The sender's Mob Mastery buffs on this mob, such as "FIRE,ARROWS,ARROWS". */
+    public static NamespacedKey MASTERY;
     public static NamespacedKey IMMUNITIES;
     public static NamespacedKey SLOW_IMMUNE;
     /** Sent during Slow Shield: also immune to the Chorus Tower. */
@@ -55,6 +57,7 @@ public final class TDKeys {
         GOLD_REWARD = new NamespacedKey(plugin, "td_gold_reward");
         XP_REWARD = new NamespacedKey(plugin, "td_xp_reward");
         SENDER = new NamespacedKey(plugin, "td_sender");
+        MASTERY = new NamespacedKey(plugin, "td_mastery");
         CASTLE_DAMAGE = new NamespacedKey(plugin, "td_castle_damage");
         IMMUNITIES = new NamespacedKey(plugin, "td_immunities");
         SLOW_IMMUNE = new NamespacedKey(plugin, "td_slow_immune");

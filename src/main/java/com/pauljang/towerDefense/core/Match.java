@@ -17,6 +17,7 @@ public class Match {
     private GameState currentState = GameState.STARTING;
     private final MapManager.MapData mapData;
     private Difficulty difficulty = Difficulty.NORMAL;
+    private MatchMode mode = MatchMode.STANDARD;
     private World world;
     
     private final List<UUID> players = new ArrayList<>();
@@ -85,6 +86,8 @@ public class Match {
     public void setCurrentState(GameState currentState) { this.currentState = currentState; }
     public MapManager.MapData getMapData() { return mapData; }
     public Difficulty getDifficulty() { return difficulty; }
+    public MatchMode getMode() { return mode; }
+    public void setMode(MatchMode mode) { this.mode = mode; }
     public void setDifficulty(Difficulty difficulty) { this.difficulty = difficulty; }
     public World getWorld() { return world; }
     public void setWorld(World world) { this.world = world; }

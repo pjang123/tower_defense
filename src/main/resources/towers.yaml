@@ -87,7 +87,7 @@ chorus:
       damage: 0.0
       cooldown: 1100
       teleport_back: 11.2
-      teleport_count: 2   # mobs moved at once
+      teleport_count: 1   # mobs moved at once
     2:
       cost: 225
       range: 10.0
@@ -101,7 +101,7 @@ chorus:
       damage: 0.0
       cooldown: 900
       teleport_back: 22.4
-      teleport_count: 6   # mobs moved at once
+      teleport_count: 5   # mobs moved at once
 
 redstone:
   name: "Redstone Tower"

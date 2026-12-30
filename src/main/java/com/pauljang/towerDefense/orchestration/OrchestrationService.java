@@ -101,13 +101,13 @@ public final class OrchestrationService {
      * Asynchronously provisions a match server and publishes its route to the proxy. Returns
      * immediately; failures are logged, and a container that came up but couldn't be routed is reaped.
      */
-    public void provisionAndRoute(String matchId, String mapId, boolean singlePlayer, List<UUID> players) {
+    public void provisionAndRoute(String matchId, String mapId, boolean singlePlayer, String mode, List<UUID> players) {
         if (!enabled) return;
         if (!forwardingSecretUsable()) return;
         ensureReaper();
         ensureMetrics();
         List<UUID> roster = List.copyOf(players);
-        worker().submit(() -> doProvisionAndRoute(matchId, mapId, singlePlayer, roster));
+        worker().submit(() -> doProvisionAndRoute(matchId, mapId, singlePlayer, mode, roster));
     }
 
     /** Lazily starts the periodic orphaned-container reaper (idempotent). */
@@ -155,12 +155,12 @@ public final class OrchestrationService {
     /** Exposes the metrics server so the reaper sweep can record reaped counts. */
     MetricsServer metrics() { return metrics; }
 
-    private void doProvisionAndRoute(String matchId, String mapId, boolean singlePlayer, List<UUID> players) {
+    private void doProvisionAndRoute(String matchId, String mapId, boolean singlePlayer, String mode, List<UUID> players) {
         MatchInstance instance = null;
         long t0 = System.currentTimeMillis();
         if (metrics != null) metrics.onProvisionAttempt();
         try {
-            instance = provisioner().provision(new MatchRequest(matchId, mapId, singlePlayer, players));
+            instance = provisioner().provision(new MatchRequest(matchId, mapId, singlePlayer, mode, players));
             if (metrics != null) metrics.onProvisionSuccess(System.currentTimeMillis() - t0);
             long subscribers = redis.publish(MatchRouteMessage.CHANNEL,
                     MatchRouteMessage.of(instance, players).toJson());

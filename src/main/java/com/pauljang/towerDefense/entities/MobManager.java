@@ -412,11 +412,12 @@ public class MobManager {
         // Pass immuneToSlow=false here so spawnMob doesn't blanket-set both immunity keys; we set the
         // freeze and slow keys independently below. (spawnMob still applies the temporary SLOW_SHIELD
         // sabotage blanket immunity on its own.)
-        Mob entity = spawnMob(match, arena, profile.getEntityType(), getSpeed(profile) * armageddonMult,
-                profile.getHp() * armageddonMult * armageddonGrowth, 0.0, false, fireImmune, killGold, xpReward, presetKey);
+        Mob entity = spawnMob(match, arena, profile.getEntityType(), getSpeed(profile) * armageddonMult * Mastery.SPEED.boost(sender),
+                profile.getHp() * armageddonMult * armageddonGrowth * Mastery.HEALTH.boost(sender), 0.0, false, fireImmune, killGold, xpReward, presetKey);
         if (entity == null) return null;
         if (sender != null) {
             entity.getPersistentDataContainer().set(TDKeys.SENDER, PersistentDataType.STRING, sender.toString());
+            Mastery.mark(entity, sender);
         }
 
         // Apply the decoupled immunities: ICE -> Ice Tower/Freeze proof, SLOW -> Prismarine proof.
@@ -443,7 +444,7 @@ public class MobManager {
         // Store the castle damage this mob deals when it reaches the end of the track.
         entity.getPersistentDataContainer().set(
             TDKeys.CASTLE_DAMAGE,
-            org.bukkit.persistence.PersistentDataType.INTEGER, Math.max(1, (int) Math.round(profile.getDamage())));
+            org.bukkit.persistence.PersistentDataType.DOUBLE, profile.getDamage() * Mastery.CASTLE.boost(sender));
 
         // Record this mob's tier on its TDMob wrapper (the most recent entry spawnMob appended).
         if (!match.getActiveMobs().isEmpty()) {
@@ -551,7 +552,15 @@ public class MobManager {
     private static double speedNow(Mob mob) {
         double speed = mob.getPersistentDataContainer().getOrDefault(TDKeys.SPEED, PersistentDataType.DOUBLE, 0.1);
         org.bukkit.attribute.AttributeInstance attribute = mob.getAttribute(Attribute.MOVEMENT_SPEED);
-        return attribute == null || attribute.getBaseValue() <= 0 ? speed : speed * attribute.getValue() / attribute.getBaseValue();
+        if (attribute == null || attribute.getBaseValue() <= 0) return speed;
+        speed *= attribute.getValue() / attribute.getBaseValue();
+        org.bukkit.potion.PotionEffect slowness = mob.getPotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS);
+        double left = slowness == null ? 1 : Mastery.SLOW.left(mob);
+        if (left < 1) {
+            double slow = 0.15 * (slowness.getAmplifier() + 1); // how much Minecraft slows mobs per level
+            if (slow < 1) speed *= (1 - slow * left) / (1 - slow);
+        }
+        return speed;
     }
 
     /**
@@ -645,7 +654,7 @@ public class MobManager {
         zombie.getPersistentDataContainer().set(
             TDKeys.ARENA, PersistentDataType.STRING, arena);
         zombie.getPersistentDataContainer().set(
-            TDKeys.CASTLE_DAMAGE, PersistentDataType.INTEGER, 1);
+            TDKeys.CASTLE_DAMAGE, PersistentDataType.DOUBLE, 1.0);
 
         // Set zombie stats (Tier 1 from CSV)
         org.bukkit.attribute.AttributeInstance kbResist = zombie.getAttribute(Attribute.KNOCKBACK_RESISTANCE);
@@ -760,9 +769,11 @@ public class MobManager {
         child.getPersistentDataContainer().set(TDKeys.ARENA, PersistentDataType.STRING, arena);
         child.getPersistentDataContainer().set(TDKeys.GOLD_REWARD, PersistentDataType.INTEGER, 0); // no farming splits
         child.getPersistentDataContainer().set(TDKeys.XP_REWARD, PersistentDataType.INTEGER, 0);
-        int castleDmg = parentEntity.getPersistentDataContainer().getOrDefault(
-                TDKeys.CASTLE_DAMAGE, PersistentDataType.INTEGER, 1);
-        child.getPersistentDataContainer().set(TDKeys.CASTLE_DAMAGE, PersistentDataType.INTEGER, castleDmg);
+        double castleDmg = parentEntity.getPersistentDataContainer().getOrDefault(
+                TDKeys.CASTLE_DAMAGE, PersistentDataType.DOUBLE, 1.0);
+        child.getPersistentDataContainer().set(TDKeys.CASTLE_DAMAGE, PersistentDataType.DOUBLE, castleDmg);
+        String mastery = parentEntity.getPersistentDataContainer().get(TDKeys.MASTERY, PersistentDataType.STRING);
+        if (mastery != null) child.getPersistentDataContainer().set(TDKeys.MASTERY, PersistentDataType.STRING, mastery);
 
         org.bukkit.attribute.AttributeInstance kbResist = child.getAttribute(Attribute.KNOCKBACK_RESISTANCE);
         if (kbResist != null) kbResist.setBaseValue(1.0);
@@ -1012,7 +1023,7 @@ public class MobManager {
                                     double pdmg = mob.getEntity().getPersistentDataContainer().getOrDefault(
                                             TDKeys.POISON_DAMAGE,
                                             org.bukkit.persistence.PersistentDataType.DOUBLE, 1.0);
-                                    mob.getEntity().damage(pdmg);
+                                    mob.getEntity().damage(pdmg * Mastery.POISON.left(mob.getEntity()));
                                     mob.getEntity().getWorld().spawnParticle(org.bukkit.Particle.WITCH,
                                             mob.getEntity().getLocation().add(0, 0.5, 0), 6, 0.25, 0.4, 0.25, 0.0);
                                 }
@@ -1189,7 +1200,7 @@ public class MobManager {
 
         double slowMult = 1.0;
         if (isFreezeActive && !isSlowImmune) {
-            slowMult = plugin.getConfig().getDouble("spells.freeze.slow-multiplier", 0.7);
+            slowMult = 1 - (1 - plugin.getConfig().getDouble("spells.freeze.slow-multiplier", 0.7)) * Mastery.SLOW.left(mob.getEntity());
         }
 
         double hasteMult = 1.0;
@@ -1410,15 +1421,9 @@ public class MobManager {
      * Castle damage a mob deals when it reaches the end of the track. Creepers use their configured
      * (larger) explosion damage; otherwise the value stored at spawn from the profile, defaulting to 1.
      */
-    private int getCastleDamage(Mob entity) {
-        if (entity.getType() == EntityType.CREEPER) {
-            return plugin.getConfig().getInt("mobs.creeper.castle-damage", 5);
-        }
+    private double getCastleDamage(Mob entity) {
         org.bukkit.NamespacedKey key = TDKeys.CASTLE_DAMAGE;
-        if (entity.getPersistentDataContainer().has(key, org.bukkit.persistence.PersistentDataType.INTEGER)) {
-            return entity.getPersistentDataContainer().get(key, org.bukkit.persistence.PersistentDataType.INTEGER);
-        }
-        return 1;
+        return entity.getPersistentDataContainer().getOrDefault(key, org.bukkit.persistence.PersistentDataType.DOUBLE, 1.0);
     }
 
     public void cleanup(Match match) {
@@ -1686,7 +1691,7 @@ public class MobManager {
                 MobStateProfile profile = upgradeRegistry.getProfile(chainEntry.getKey(), tier);
                 if (profile == null) continue;
                 totalCost += (int) profile.getPrice() * count;
-                totalXpPayout += profile.getExpReward() * count;
+                totalXpPayout += plugin.getGameManager().expEarned(profile.getExpReward()) * count;
                 queuedMobLines.add(ChatColor.DARK_GRAY + "- " + ChatColor.YELLOW + "x" + count + " "
                         + ChatColor.WHITE + getChainDisplayName(chainEntry.getKey())
                         + ChatColor.GRAY + " (Lvl " + tier + ")");
@@ -1772,7 +1777,7 @@ public class MobManager {
         List<String> lore = new ArrayList<>();
         if (profile != null) {
             lore.add(ChatColor.GOLD + "Cost: " + ChatColor.YELLOW + (int) profile.getPrice() + " Gold/mob");
-            lore.add(ChatColor.GOLD + "EXP Payout: " + ChatColor.LIGHT_PURPLE + profile.getExpReward() + " XP");
+            lore.add(ChatColor.GOLD + "EXP Payout: " + ChatColor.LIGHT_PURPLE + plugin.getGameManager().expEarned(profile.getExpReward()) + " XP");
             lore.add("");
             lore.add(ChatColor.DARK_GRAY + "HP: " + ChatColor.WHITE + (int) profile.getHp()
                     + "  Dmg: " + ChatColor.WHITE + Math.round(profile.getDamage() * mobDamageMultiplier() * 100) / 100.0);
@@ -1784,6 +1789,12 @@ public class MobManager {
             if (!profile.getSpecialMechanics().isEmpty()) {
                 lore.add(ChatColor.LIGHT_PURPLE + profile.getSpecialMechanics());
             }
+        }
+        Mastery buff = Mastery.of(chain);
+        if (buff != null) {
+            lore.add(plugin.getGameManager().isMastered(player.getUniqueId(), chain)
+                    ? ChatColor.GREEN + "Mastered: your mobs " + buff.describe(1)
+                    : ChatColor.DARK_AQUA + "Unlock all tiers: your mobs " + buff.describe(1));
         }
         lore.add("");
         if (queuedCount > 0) {
@@ -1821,10 +1832,10 @@ public class MobManager {
     /** XP cost to unlock each tier, rounded to 10. Tier 1 is always free. High tiers are intentionally expensive. */
     public static int getTierUnlockCost(int tier) {
         int base = switch (tier) {
-            case 2 -> 400;
-            case 3 -> 1200;
-            case 4 -> 3000;
-            case 5 -> 6500;
+            case 2 -> 300;
+            case 3 -> 800;
+            case 4 -> 1800;
+            case 5 -> 3600;
             default -> 0;
         };
         double multiplier = org.bukkit.plugin.java.JavaPlugin.getPlugin(TowerDefense.class).getConfig()
@@ -1863,6 +1874,24 @@ public class MobManager {
             gui.setItem(9 + t, createTierItem(profile, t == currentTier, unlocked));
         }
 
+        Mastery buff = Mastery.of(chain);
+        if (buff != null) {
+            boolean mastered = plugin.getGameManager().isMastered(player.getUniqueId(), chain);
+            List<String> lore = new ArrayList<>();
+            lore.add(mastered ? ChatColor.GREEN + "Mastered! All mobs you send" : ChatColor.GRAY + "Unlock all 5 tiers, and all mobs you send");
+            lore.add((mastered ? ChatColor.GREEN : ChatColor.GRAY) + buff.describe(1) + ".");
+            lore.add("");
+            lore.add(ChatColor.GOLD + "All your mastery buffs:");
+            int before = lore.size();
+            for (Mastery m : Mastery.values()) {
+                int times = m.count(player.getUniqueId());
+                if (times > 0) lore.add(ChatColor.GRAY + "- Your mobs " + m.describe(times));
+            }
+            if (lore.size() == before) lore.add(ChatColor.GRAY + "- none yet");
+            gui.setItem(16, createGUIItem(mastered ? Material.ENCHANTED_BOOK : Material.BOOK,
+                    ChatColor.GOLD + "" + ChatColor.BOLD + displayName + " Mastery", lore.toArray(new String[0])));
+        }
+
         // Back button at slot 22
         gui.setItem(22, createGUIItem(Material.ARROW,
                 ChatColor.GRAY + "← Back",
@@ -1886,9 +1915,10 @@ public class MobManager {
         List<String> lore = new ArrayList<>();
         // Readable ability explanation mapped from the raw special-mechanics string (no ugly raw text).
         String mech = profile.getSpecialMechanics();
-        if (mech != null && !mech.isEmpty() && !mech.equals("None")) {
+        if (mech != null && !mech.isEmpty() && (!mech.equals("None") || profile.getEntityType() == EntityType.CREEPER)) {
             List<String> explain = new ArrayList<>();
             if (profile.getEntityType() == EntityType.BREEZE) explain.add(ChatColor.GRAY + "- Deflects all shots from Archer and Turret Towers, and from bows");
+            if (profile.getEntityType() == EntityType.CREEPER) explain.add(ChatColor.GRAY + "- Explodes at the castle: hits it once, but hard");
             if (mech.contains("Heals other mobs")) explain.add(ChatColor.GRAY + "- Heals nearby allied mobs for " + witchHeal(tier) + " HP every 30 seconds (but no Witches)");
             if (mech.contains("Teleport Dodge")) explain.add(ChatColor.GRAY + "- 30% chance to dodge an attack and teleport");
             if (mech.contains("High Dodge Chance"))
@@ -1918,7 +1948,7 @@ public class MobManager {
         lore.add(ChatColor.DARK_RED + "Damage: " + ChatColor.WHITE + Math.round(profile.getDamage() * mobDamageMultiplier() * 100) / 100.0);
         lore.add(ChatColor.GREEN + "Speed: " + ChatColor.WHITE
                 + String.format("%.1f", getSpeed(profile)) + " Blocks/sec");
-        lore.add(ChatColor.LIGHT_PURPLE + "EXP Payout: " + ChatColor.WHITE + profile.getExpReward());
+        lore.add(ChatColor.LIGHT_PURPLE + "EXP Payout: " + ChatColor.WHITE + plugin.getGameManager().expEarned(profile.getExpReward()));
         lore.add("");
 
         boolean hasTraits = !profile.getImmunities().isEmpty() || profile.getMountType() != null
@@ -1965,7 +1995,7 @@ public class MobManager {
         return plugin.getConfig().getDouble("combat.mob-damage-multiplier", 1.0);
     }
 
-    private void hitCastle(Match match, String arena, int damage, TDMob mob) {
+    private void hitCastle(Match match, String arena, double damage, TDMob mob) {
         int whole = match.wholeCastleDamage(arena, damage * mobDamageMultiplier());
         if (whole > 0) plugin.getGameManager().damageCastle(match, arena, whole, presetOf(mob));
     }

@@ -10,9 +10,10 @@ import java.util.UUID;
  * @param matchId      stable id shared across the lobby, the container, and Redis routing
  * @param mapId        map template id (the {@code GAME_WORLD_TEMPLATES/<sub>/<id>} folder name)
  * @param singlePlayer whether this is a single-player match
+ * @param mode         {@code BLITZ} or {@code STANDARD}
  * @param players      players to route into the match once it boots
  */
-public record MatchRequest(String matchId, String mapId, boolean singlePlayer, List<UUID> players) {
+public record MatchRequest(String matchId, String mapId, boolean singlePlayer, String mode, List<UUID> players) {
 
     public MatchRequest {
         if (matchId == null || matchId.isBlank()) throw new IllegalArgumentException("matchId required");

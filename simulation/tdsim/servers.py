@@ -25,7 +25,7 @@ def _java(tool):
 
 def _replace(path, pattern, new):
     text = path.read_text(encoding="utf-8")
-    text, count = re.subn(pattern, new, text, flags=re.M)
+    text, count = re.subn(pattern, new, text, count=1, flags=re.M)
     if count == 0:
         raise RuntimeError(f"{path.name}: could not find {pattern!r}")
     path.write_text(text, encoding="utf-8")

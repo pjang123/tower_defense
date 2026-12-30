@@ -162,6 +162,7 @@ public class MobListener implements Listener {
                     double customDmg = mob.getPersistentDataContainer().get(fireDmgKey, PersistentDataType.DOUBLE);
                     event.setDamage(customDmg);
                 }
+                event.setDamage(event.getDamage() * com.pauljang.towerDefense.entities.Mastery.FIRE.left(mob));
             }
 
             // Custom poison tick damage scaling
@@ -172,6 +173,18 @@ public class MobListener implements Listener {
                     event.setDamage(customDmg);
                 }
             }
+
+            // Mob Mastery. The Scatter Turret shoots real arrows; all other towers' hits go through TowerManager.hit().
+            if (event instanceof org.bukkit.event.entity.EntityDamageByEntityEvent shot
+                    && shot.getDamager() instanceof org.bukkit.entity.AbstractArrow arrow && !(arrow.getShooter() instanceof Player)) {
+                double left = com.pauljang.towerDefense.entities.Mastery.afterHit(mob, com.pauljang.towerDefense.towers.TowerType.TURRET, event.getDamage());
+                if (left <= 0) {
+                    event.setCancelled(true);
+                    return;
+                }
+                event.setDamage(left);
+            }
+            event.setDamage(event.getDamage() * com.pauljang.towerDefense.entities.Mastery.TOUGH.left(mob));
 
             // Dripstone vulnerability: +15% damage taken from all sources while tagged
             NamespacedKey vulnKey = TDKeys.VULNERABLE_UNTIL;
@@ -610,10 +623,11 @@ public class MobListener implements Listener {
                 // Single Player queue
                 player.closeInventory();
                 plugin.getQueueManager().toggleSinglePlayerQueue(player);
-            } else if (slot == 15) {
-                // Multiplayer queue
+            } else if (slot == 13 || slot == 15) {
+                // Multiplayer queues
                 player.closeInventory();
-                plugin.getQueueManager().toggleMultiplayerQueue(player);
+                plugin.getQueueManager().toggleMultiplayerQueue(player, slot == 13
+                        ? com.pauljang.towerDefense.core.MatchMode.BLITZ : com.pauljang.towerDefense.core.MatchMode.STANDARD);
             }
             return;
         }
@@ -807,6 +821,7 @@ public class MobListener implements Listener {
                         player.sendMessage(org.bukkit.ChatColor.GREEN + "Unlocked "
                                 + displayName + " Tier " + selectedTier + "! (" + xpCost + " EXP spent)");
                         player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 0.8f, 1.2f);
+                        if (selectedTier == 5) plugin.getGameManager().announceMastery(player, chainKey);
                         // Unlocking is its own action: refresh and require a second click to queue.
                         plugin.getMobManager().openMobTierGUI(player, chainKey);
                         return;
