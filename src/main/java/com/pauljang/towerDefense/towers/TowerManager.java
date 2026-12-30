@@ -2816,7 +2816,12 @@ public class TowerManager {
             if (gold == jackpot) {
                 player.sendTitle(ChatColor.GOLD + "" + ChatColor.BOLD + "JACKPOT!",
                         ChatColor.YELLOW + "+" + gold + " gold!", 5, 50, 10);
-                player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.0f);
+                // Rare enough to tell everyone on the server, in the match or not.
+                org.bukkit.Bukkit.broadcastMessage(ChatColor.GOLD + "" + ChatColor.BOLD + "JACKPOT! " + ChatColor.YELLOW + player.getName()
+                        + " won " + String.format("%,d", gold) + " gold from a Gambling Tower!");
+                for (org.bukkit.entity.Player p : org.bukkit.Bukkit.getOnlinePlayers()) {
+                    p.playSound(p.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.0f);
+                }
                 if (world != null) world.spawnParticle(org.bukkit.Particle.TOTEM_OF_UNDYING, loc.clone().add(0, 1, 0), 80, 0.6, 0.8, 0.6, 0.3);
             } else if (gold >= middle * 1.7) { // about 1 prize in 44
                 player.sendActionBar(ChatColor.GOLD + "" + ChatColor.BOLD + "Big win! +" + gold + " gold!");
@@ -2875,24 +2880,26 @@ public class TowerManager {
         return (int) Math.max(1, Math.round(middle * (1 + spread * rng.nextGaussian())));
     }
 
-    /** No gold: every tower of the player's team shuts down for a while. The jackpot's evil twin. */
+    /** No gold: every tower of the player's team is sold. The jackpot's evil twin. */
     private static final int BLACKOUT = 0;
 
+    /** Sells all the team's towers, withered ones too. Each owner gets the usual refund for their own. */
     private void teamBlackout(Tower source, org.bukkit.entity.Player player, Location loc) {
         Match match = plugin.getGameManager().getPlayerMatch(player.getUniqueId());
         if (match == null) return;
         String arena = plugin.getPlotConfigManager().getPlotArena(source.getPlotId());
-        int seconds = (int) gamblingStat(source, "gambling_blackout_seconds", 30);
-        long until = GameClock.now() + GameClock.seconds(seconds);
-        for (Tower t : placedTowers.values()) {
+        Map<java.util.UUID, Integer> refunds = new HashMap<>();
+        for (Tower t : new java.util.ArrayList<>(placedTowers.values())) {
             if (!arena.equals(plugin.getPlotConfigManager().getPlotArena(t.getPlotId()))) continue;
-            if (t.getDisabledUntil() < until) t.setDisabledUntil(until); // never shorten, a withered tower stays down
+            org.bukkit.entity.Player owner = t.getOwnerId() == null ? null : org.bukkit.Bukkit.getPlayer(t.getOwnerId());
+            if (owner == null) owner = player;
+            refunds.merge(owner.getUniqueId(), sellTower(owner, t), Integer::sum);
         }
         for (org.bukkit.entity.Player mate : plugin.getGameManager().getTeam(match, arena)) {
             gamblingEventFeedback(mate, loc, ChatColor.DARK_RED, "BLACKOUT!",
-                    "All your team's towers are off for " + seconds + "s!", Sound.ENTITY_WITHER_SPAWN, false);
-            mate.sendMessage(ChatColor.RED + player.getName() + "'s gamble went terribly wrong: all your team's towers are off for "
-                    + seconds + " seconds!");
+                    "All your team's towers were sold!", Sound.ENTITY_WITHER_SPAWN, false);
+            mate.sendMessage(ChatColor.RED + player.getName() + "'s gamble went terribly wrong: all your team's towers were sold! You got "
+                    + refunds.getOrDefault(mate.getUniqueId(), 0) + " Gold back for yours.");
         }
     }
 

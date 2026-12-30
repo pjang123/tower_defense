@@ -220,19 +220,19 @@ dripstone:
   base_material: DRIPSTONE_BLOCK
   levels:
     1:
-      cost: 500
+      cost: 375
       range: 10.0
       damage: 7.8
       cooldown: 100
     2:
-      cost: 750
+      cost: 560
       range: 12.0
       damage: 11.7
       cooldown: 90
       spike_rows: 3      # extra spikes behind the target, each for half damage
       spike_columns: 1
     3:
-      cost: 1000
+      cost: 750
       range: 16.0
       damage: 18.2
       cooldown: 80
@@ -443,8 +443,8 @@ beehive:
 #                  (see TowerManager.applyGamblingOutcome). The payout is a bell curve around
 #                  gambling_middle; gambling_spread is its width (0.35 = two out of three prizes
 #                  within 35% of the middle). One gold prize in gambling_jackpot_one_in is
-#                  gambling_jackpot instead, and one in as many switches off all towers of the
-#                  player's team for gambling_blackout_seconds (0 = neither ever happens).
+#                  gambling_jackpot instead, and one in as many sells all towers of the
+#                  player's team, for the usual refund (0 = neither ever happens).
 # Per-level extras: cooldown = barrel spawn interval (ticks), gold_per_barrel, despawn_ticks
 # (0 = never), max_barrels (concurrent cap), auto_collect / auto_collect_ticks, gambling.
 gold:
@@ -525,7 +525,6 @@ gold:
         gambling_spread: 0.35
         gambling_jackpot: 1000000
         gambling_jackpot_one_in: 10000
-        gambling_blackout_seconds: 30
         despawn_ticks: 300
         max_barrels: 3
       3:
@@ -538,7 +537,6 @@ gold:
         gambling_spread: 0.35
         gambling_jackpot: 1000000
         gambling_jackpot_one_in: 10000
-        gambling_blackout_seconds: 30
         despawn_ticks: 260
         max_barrels: 4
       4:
@@ -551,6 +549,5 @@ gold:
         gambling_spread: 0.35
         gambling_jackpot: 1000000
         gambling_jackpot_one_in: 10000
-        gambling_blackout_seconds: 30
         despawn_ticks: 220
         max_barrels: 4

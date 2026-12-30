@@ -941,7 +941,7 @@ public class GameManager {
     public GameManager(TowerDefense plugin) {
         this.plugin = plugin;
         this.maxCastleHealth = plugin.getConfig().getInt("game.max-castle-health", 1000);
-        this.matchSize = Math.max(2, plugin.getConfig().getInt("game.players-per-match", 8));
+        this.matchSize = Math.max(2, plugin.getConfig().getInt("game.players-per-match", 2));
         // Match-server orchestration. Read with code-level defaults so existing config.yml files
         // (which predate these keys) need no migration; default enabled=false keeps the local flow.
         this.orchestration = new com.pauljang.towerDefense.orchestration.OrchestrationService(
@@ -1600,31 +1600,27 @@ public class GameManager {
         }
         gui.setItem(11, singlePlayerItem);
 
-        // One button for each multiplayer mode: 1v1, 2v2 and any larger one from the config
-        plugin.getQueueManager().getMultiplayerSlots().forEach((slot, players) -> {
-            int perTeam = players / 2;
-            org.bukkit.inventory.ItemStack item = new org.bukkit.inventory.ItemStack(
-                    perTeam == 1 ? org.bukkit.Material.IRON_SWORD : org.bukkit.Material.DIAMOND_SWORD, perTeam);
-            org.bukkit.inventory.meta.ItemMeta meta = item.getItemMeta();
-            if (meta != null) {
-                meta.setDisplayName(ChatColor.RED + "" + ChatColor.BOLD + QueueManager.modeName(players));
-                java.util.List<String> lore = new java.util.ArrayList<>();
-                lore.add(ChatColor.GRAY + (perTeam == 1 ? "Play against another player!" : "Play in teams of " + perTeam + "!"));
-                lore.add("");
-                lore.add(ChatColor.YELLOW + "• Send mobs to the other team");
-                lore.add(ChatColor.YELLOW + "• Vote for your map");
-                if (perTeam > 1) {
-                    lore.add(ChatColor.YELLOW + "• Pick your team during the vote");
-                    lore.add(ChatColor.YELLOW + "• Share one castle with your team");
-                }
-                lore.add("");
-                lore.add(ChatColor.WHITE + "Waiting: " + plugin.getQueueManager().getQueuedCount(players) + "/" + players);
-                lore.add(ChatColor.GREEN + "Click to join or leave the " + QueueManager.modeName(players) + " queue!");
-                meta.setLore(lore);
-                item.setItemMeta(meta);
-            }
-            gui.setItem(slot, item);
-        });
+        // Slot 15: Multiplayer Queue
+        QueueManager queue = plugin.getQueueManager();
+        org.bukkit.inventory.ItemStack multiplayerItem = new org.bukkit.inventory.ItemStack(org.bukkit.Material.DIAMOND_SWORD);
+        org.bukkit.inventory.meta.ItemMeta multiplayerMeta = multiplayerItem.getItemMeta();
+        if (multiplayerMeta != null) {
+            multiplayerMeta.setDisplayName(ChatColor.RED + "" + ChatColor.BOLD + "Multiplayer");
+            java.util.List<String> lore = new java.util.ArrayList<>();
+            lore.add(ChatColor.GRAY + "Play against other players!");
+            lore.add("");
+            lore.add(ChatColor.YELLOW + "• 2 to " + queue.getMaxPlayers() + " players, split into two teams");
+            lore.add(ChatColor.YELLOW + "• Starts " + queue.getWaitSeconds() + " seconds after the first player joins");
+            lore.add(ChatColor.YELLOW + "• Each new player adds a little time");
+            lore.add(ChatColor.YELLOW + "• Vote for your map and pick your team");
+            lore.add("");
+            lore.add(ChatColor.WHITE + "Waiting: " + queue.getQueuedCount() + "/" + queue.getMaxPlayers()
+                    + (queue.getQueuedCount() > 0 && queue.getSecondsLeft() > 0 ? " (starts in " + queue.getSecondsLeft() + "s)" : ""));
+            lore.add(ChatColor.GREEN + "Click to join or leave the Multiplayer queue!");
+            multiplayerMeta.setLore(lore);
+            multiplayerItem.setItemMeta(multiplayerMeta);
+        }
+        gui.setItem(15, multiplayerItem);
 
         player.openInventory(gui);
     }

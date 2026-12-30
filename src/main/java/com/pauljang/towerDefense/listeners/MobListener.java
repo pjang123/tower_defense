@@ -610,9 +610,10 @@ public class MobListener implements Listener {
                 // Single Player queue
                 player.closeInventory();
                 plugin.getQueueManager().toggleSinglePlayerQueue(player);
-            } else if (plugin.getQueueManager().getMultiplayerSlots().get(slot) instanceof Integer players) {
+            } else if (slot == 15) {
+                // Multiplayer queue
                 player.closeInventory();
-                plugin.getQueueManager().toggleMultiplayerQueue(player, players);
+                plugin.getQueueManager().toggleMultiplayerQueue(player);
             }
             return;
         }

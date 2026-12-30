@@ -10,7 +10,8 @@
  "income_cost": 3,
  "tower_price": {
   "happy_ghast": 1.05,
-  "chorus": 0.9
+  "chorus": 0.9,
+  "dripstone": 0.75
  },
  "tower_power": {
   "happy_ghast": 0.95,

@@ -312,7 +312,7 @@ public class TDCommand implements CommandExecutor {
                 if (plugin.getQueueManager().forceStartMultiplayer()) {
                     player.sendMessage(ChatColor.GREEN + "Force-starting the multiplayer map vote with the current queue!");
                 } else {
-                    player.sendMessage(ChatColor.RED + "Can't force-start: nobody is in a multiplayer queue, or another match is being played.");
+                    player.sendMessage(ChatColor.RED + "Can't force-start: nobody is in the Multiplayer queue, or another match is being played.");
                 }
                 break;
 

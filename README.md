@@ -38,20 +38,20 @@ Pick a mode from the lobby menu.
 | Normal | 100% | 100% |
 | Hard | 150% | 75% |
 
-**1v1 and 2v2** each have their own queue in the lobby menu. In a 2v2:
+**Multiplayer** has one queue for everyone, for 2 to 8 players. The match starts 30 seconds after the first player joins, and each new player adds 10 seconds. A full queue starts right away. The players are split into two teams, and with an odd number one team has an extra player. In teams of two or more:
 
 - **Pick your team** (Blue or Red) during the map vote. Anyone who doesn't pick gets a free place.
-- **You share** a castle, a path and its plots with your teammate. Gold, EXP, upgrades and unlocked mobs are your own.
+- **You share** a castle, a path and its plots with your teammates. Gold, EXP, upgrades and unlocked mobs are your own.
 - **Kill gold is split** between the teammates, and EXP goes to whoever sent the mob. Passive income is not split.
-- **Send gold** to your teammate with `/td pay <amount>`. It comes out of your own gold, so you can't send more than you have.
-- **Towers:** you can upgrade, repair and re-target your teammate's towers, but only the player who placed a tower can destroy it or collect its gold.
-- **If your teammate leaves,** the match goes on and their towers become yours.
+- **Send gold** to a teammate with `/td pay <amount>`. It comes out of your own gold, so you can't send more than you have.
+- **Towers:** you can upgrade, repair and re-target your teammates' towers, but only the player who placed a tower can destroy it or collect its gold.
+- **If a teammate leaves,** the match goes on and their towers go to the rest of the team.
 
 You can also challenge someone directly to a 1v1 duel with `/td challenge <player>`. They have 30 seconds to `/td accept`.
 
 ## How a match works
 
-1. **Queue up.** Join a queue from the lobby menu. When a multiplayer queue is full, everyone votes on a map and the match starts. If someone leaves before it begins, it is cancelled and the others go back to the front of the queue. A server plays one match at a time (unless each match gets its own container), so a full queue may have to wait for the current match to end.
+1. **Queue up.** Join a queue from the lobby menu. When the multiplayer countdown ends, everyone votes on a map and the match starts. If someone leaves during the vote, the others play on as long as two are left. If someone leaves after the vote but before the match begins, it is cancelled and the others go back to the front of the queue. A server plays one match at a time (unless each match gets its own container), so the queue may have to wait for the current match to end.
 2. **Build phase.** You get a short build phase (10 seconds) before mobs can be sent. Use it to place your first towers.
 3. **Defend.** Mobs walk the path from their spawn to your castle. Your castle starts with **5,000 health**, and every mob that reaches it takes a bite out of that.
 4. **Fight back yourself.** You aren't just a builder: you have a sword and a bow, and you can upgrade both.
@@ -106,7 +106,7 @@ Costs are the price to build. Every tower can be upgraded after that.
 |---|---|---|---|
 | **Golem** | 500 | 2 levels | A large tower that sends a Copper (later Iron) Golem patrolling up and down the path, fighting mobs. |
 | **Happy Ghast** | 525 | 3 levels | A large tower with a Happy Ghast you can ride. Right-click to mount and steer, left-click to shoot fireballs. Left alone, it fights on autopilot. |
-| **Dripstone** | 500 | 3 levels | Drops pointed dripstone on mobs: 1 at a time, 4 from level 2, 16 from level 3. Higher levels leave hazards on the path that work like landmines. |
+| **Dripstone** | 375 | 3 levels | Drops pointed dripstone on mobs: 1 at a time, 4 from level 2, 16 from level 3. Higher levels leave hazards on the path that work like landmines. |
 | **Turret** | 500 | Choose a path, up to level 4 | **Gatling:** extreme fire rate on one target. **Scatter:** a spread of arrows that covers an area. |
 | **Bombardier** | 500 | Choose a path, up to level 4 | Fires TNT. **Bigger Bombs:** larger, harder-hitting explosions. **Landmines:** places explosive charges on the path. |
 | **Beehive** | 500 | Choose a path, up to level 6 | Summons bees. **Queen Bee:** one huge, hard-hitting bee. **Swarm:** a cloud of small, fast bees. |

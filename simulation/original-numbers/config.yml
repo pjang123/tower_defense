@@ -23,9 +23,12 @@ game:
   # After a repair, the Wither can't disable that tower again for this many seconds.
   armageddon-repair-protection-seconds: 180
   challenge-timeout-seconds: 30
-  # 1v1 and 2v2 always have a queue. A larger even number here adds one more: 6 for 3v3, 8 for 4v4.
-  # Use /td forcestart to begin with fewer players.
-  players-per-match: 2
+  # The Multiplayer queue waits this long for more players after the first one joins...
+  queue-wait-seconds: 30
+  # ...and this much longer for each player who joins after that. /td forcestart skips the wait.
+  queue-extra-seconds: 10
+  # The most players in one match: 8 is 4v4. A full queue starts right away.
+  multiplayer-max-players: 8
 
 # Overall damage. 1.0 is normal, 0.5 is half.
 combat:
