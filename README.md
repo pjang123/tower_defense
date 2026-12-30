@@ -44,7 +44,7 @@ You can also challenge someone directly to a 1v1 duel with `/td challenge <playe
 
 1. **Queue up.** Join a queue from the lobby menu. A multiplayer match starts when the queue is full, then everyone votes on a map.
 2. **Build phase.** You get a short build phase (10 seconds) before mobs can be sent. Use it to place your first towers.
-3. **Defend.** Mobs walk the path from their spawn to your castle. Your castle starts with **1,000 health**, and every mob that reaches it takes a bite out of that.
+3. **Defend.** Mobs walk the path from their spawn to your castle. Your castle starts with **5,000 health**, and every mob that reaches it takes a bite out of that.
 4. **Fight back yourself.** You aren't just a builder: you have a sword and a bow, and you can upgrade both.
 5. **Game over.** In multiplayer, the first castle to fall loses (if both fall together it's a draw). In single player, the run ends when your castle falls. At the end you see your stats: how long it lasted, mobs spawned and killed, gold earned and XP gained.
 
@@ -85,7 +85,7 @@ Costs are the price to build. Every tower can be upgraded after that.
 |---|---|---|---|
 | **Archer** | 100 | 3 | Long range, steady single-target arrows at the first mob in range. |
 | **Prismarine** | 125 | 3 | Slows every mob in its radius. |
-| **Chorus** | 150 | 3 | Teleports the leading mob backwards along the path. Level 2 moves 3 mobs at once, level 3 moves 5. |
+| **Chorus** | 135 | 3 | Teleports the leading mob backwards along the path. Level 2 moves 3 mobs at once, level 3 moves 5. |
 | **Poison** | 150 | 3 | Poisons every mob in its radius (damage over time). |
 | **Fire** | 175 | 3 | Sets every mob in its radius on fire (damage over time). |
 | **Redstone** | 200 | 3 | Doesn't attack. Nearby towers fire 30% faster. |
@@ -96,7 +96,7 @@ Costs are the price to build. Every tower can be upgraded after that.
 | Tower | Build cost | Upgrades | What it does |
 |---|---|---|---|
 | **Golem** | 500 | 2 levels | A large tower that sends a Copper (later Iron) Golem patrolling up and down the path, fighting mobs. |
-| **Happy Ghast** | 500 | 3 levels | A large tower with a Happy Ghast you can ride. Right-click to mount and steer, left-click to shoot fireballs. Left alone, it fights on autopilot. |
+| **Happy Ghast** | 525 | 3 levels | A large tower with a Happy Ghast you can ride. Right-click to mount and steer, left-click to shoot fireballs. Left alone, it fights on autopilot. |
 | **Dripstone** | 500 | 3 levels | Drops pointed dripstone on mobs: 1 at a time, 4 from level 2, 16 from level 3. Higher levels leave hazards on the path that work like landmines. |
 | **Turret** | 500 | Choose a path, up to level 4 | **Gatling:** extreme fire rate on one target. **Scatter:** a spread of arrows that covers an area. |
 | **Bombardier** | 500 | Choose a path, up to level 4 | Fires TNT. **Bigger Bombs:** larger, harder-hitting explosions. **Landmines:** places explosive charges on the path. |
@@ -173,7 +173,7 @@ Also in the Player Upgrades Menu. These cost **EXP** and last for the rest of th
 
 | Upgrade | Levels | Cost (EXP) |
 |---|---|---|
-| **Passive gold generator** | 5 → 20 → 50 → 100 gold per second | 100, 300, 600 |
+| **Passive gold generator** | 5 → 20 → 38 → 75 gold per second | 300, 900, 1,800 |
 | **Sword** | Wood → Stone → Iron → Diamond → Netherite | 80, 200, 450, 900 |
 | **Bow** | Bow → Crossbow (Quick Charge I) → Crossbow (Quick Charge III, Piercing IV) | 150, 450 |
 

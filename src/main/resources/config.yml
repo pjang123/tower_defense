@@ -5,15 +5,15 @@ config-version: 2
 # Global game settings
 game:
   starting-gold: 150
-  max-castle-health: 1000
+  max-castle-health: 5000
   # Minutes into a multiplayer match when Armageddon begins.
   armageddon-minutes: 25
   # Percent more health that sent mobs get for every minute of Armageddon, up to 20 times. 0 turns it off.
   armageddon-mob-growth: 0
   # The Withers disable towers twice as fast every this many minutes of Armageddon. 0 keeps the pace at about one every 8 seconds.
-  armageddon-skull-doubling-minutes: 4
+  armageddon-skull-doubling-minutes: 2
   # A repair costs this share of everything paid for the tower, but at least its level 1 price.
-  armageddon-repair-cost-percent: 0
+  armageddon-repair-cost-percent: 50
   challenge-timeout-seconds: 30
   # Number of players required to fill a match queue and start a game.
   # Players are alternated between Blue (Arena 1) and Red (Arena 2) teams,
@@ -28,7 +28,7 @@ combat:
 
 economy:
   kill-gold-percent: 20           # gold for killing a mob, as a share of its price
-  mob-unlock-cost-multiplier: 1.0 # EXP to unlock mob tiers. 1.0 is 400, 1200, 3000 and 6500 for tiers 2 to 5
+  mob-unlock-cost-multiplier: 1.75 # EXP to unlock mob tiers. 1.0 is 400, 1200, 3000 and 6500 for tiers 2 to 5
 
 # Spells configuration (costs in gold, durations in seconds)
 spells:
@@ -60,12 +60,12 @@ upgrades:
   gold-gen:
     level1-income: 5
     level2-income: 20
-    level3-income: 50
-    level4-income: 100
+    level3-income: 38
+    level4-income: 75
     upgrade-costs:
-      level2: 100
-      level3: 300
-      level4: 600
+      level2: 300
+      level3: 900
+      level4: 1800
   sword:
     upgrade-costs:
       level2: 80

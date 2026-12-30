@@ -1,12 +1,41 @@
 {
+ "castle_health": 5000,
+ "tower_damage": 1.3,
  "sword_damage": 2.0,
  "bow_damage": 1.3,
- "skull_doubling": 4,
+ "late_income": 0.75,
+ "skull_doubling": 2,
+ "repair_percent": 50,
+ "unlock_cost": 1.75,
+ "income_cost": 3,
  "tower_price": {
-  "happy_ghast": 1.05
+  "happy_ghast": 1.05,
+  "chorus": 0.9
  },
  "tower_power": {
-  "turret:gatling": 0.9,
-  "happy_ghast": 0.95
+  "happy_ghast": 0.95,
+  "chorus": 1.4,
+  "turret:gatling": 0.95
+ },
+ "mob_price": {
+  "spider": 1.5,
+  "breeze": 1.35,
+  "slime": 0.55,
+  "vex": 0.6,
+  "evoker": 0.85,
+  "warden": 0.65
+ },
+ "mob_power": {
+  "spider": 0.66,
+  "spider@3": 0.85,
+  "spider@4": 0.8,
+  "spider@5": 0.8,
+  "breeze": 0.52,
+  "zombie pigman": 0.8,
+  "skeleton": 0.8,
+  "ravager": 0.8,
+  "slime": 1.5,
+  "vex": 2.5,
+  "evoker": 1.2
  }
 }
