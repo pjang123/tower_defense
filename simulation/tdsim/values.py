@@ -17,7 +17,7 @@ A set of values is a dict. Everything except castle_health and kill_gold multipl
                               Ice, Prismarine and Chorus do no damage, so there tower_power scales how long
                               they freeze or slow and how far they teleport
   barrel_gold                 gold in the barrels of a Gold Tower path; "high_roller@4" covers only its level 4, on top of that
-  mob_price, mob_power        one mob's price and health; "spider@4" covers only tier 4, on top of that
+  mob_price, mob_power        one mob's price and health; "spider@4" covers only tier 4, on top of that; "all@4" is tier 4 of every mob
 """
 import json
 import re
@@ -141,7 +141,7 @@ def mobs(text, values):
         if len(cells) < 7:
             continue
         name = cells[0].lower()
-        price, power = (values[k].get(name, 1) * values[k].get(f"{name}@{cells[1]}", 1) for k in ("mob_price", "mob_power"))
+        price, power = (values[k].get(name, 1) * values[k].get(f"{name}@{cells[1]}", 1) * values[k].get(f"all@{cells[1]}", 1) for k in ("mob_price", "mob_power"))
         for column, factor in ((3, price), (5, power * values["mob_health"])):
             if factor != 1:
                 cells[column] = str(max(1, round(float(cells[column]) * factor)))

@@ -24,11 +24,11 @@ Silverfish,2,SILVERFISH,144,1.0,504,1.6,19,"ARCHER, POISON, ICE",None,None,None
 Silverfish,3,SILVERFISH,172,1.0,706,1.6,19,"ARCHER, POISON, ICE",None,None,None
 Silverfish,4,ENDERMITE,207,2.5,822,1.2,21,"ARCHER, POISON, ICE",None,None,None
 Silverfish,5,ENDERMITE,249,3.0,1150,1.2,22,"ARCHER, POISON, ICE",None,None,None
-Blaze,1,BLAZE,750,1.0,820,1.2,105,"FIRE, ARCHER, POISON, ICE",None,None,Flying
-Blaze,2,BLAZE,900,1.0,1148,1.2,111,"FIRE, ARCHER, POISON, ICE",None,None,Flying
-Blaze,3,BLAZE,1080,1.0,1608,1.2,115,"FIRE, ARCHER, POISON, ICE",None,None,Flying
-Blaze,4,BLAZE,1296,1.5,2250,0.9,121,"FIRE, ARCHER, POISON, ICE",None,None,Flying
-Blaze,5,BLAZE,1555,2.0,3150,0.9,127,"FIRE, ARCHER, POISON, ICE",None,None,Flying
+Blaze,1,BLAZE,750,1.0,820,1.2,105,"FIRE",None,None,Flying
+Blaze,2,BLAZE,900,1.0,1148,1.2,111,"FIRE",None,None,Flying
+Blaze,3,BLAZE,1080,1.0,1608,1.2,115,"FIRE",None,None,Flying
+Blaze,4,BLAZE,1296,1.5,2250,0.9,121,"FIRE",None,None,Flying
+Blaze,5,BLAZE,1555,2.0,3150,0.9,127,"FIRE",None,None,Flying
 Zombie Pigman,1,ZOMBIFIED_PIGLIN,75,1.0,300,1.6,44,"FIRE",None,None,None
 Zombie Pigman,2,ZOMBIFIED_PIGLIN,180,1.0,420,1.6,48,"FIRE",None,GOLDEN_SWORD,None
 Zombie Pigman,3,ZOMBIFIED_PIGLIN,216,1.0,594,1.6,50,"FIRE",None,STONE_SWORD,None
@@ -54,11 +54,11 @@ Warden,2,WARDEN,6900,2.0,14000,0.6,260,"ICE, POISON",None,None,"Siege Commander:
 Warden,3,WARDEN,7935,3.0,20000,0.6,270,"ICE, POISON",None,None,"Siege Commander: 5-block aura buffs nearby mobs speed and armor"
 Warden,4,WARDEN,9124,3.0,28000,0.6,280,"ICE, POISON",None,None,"Siege Commander: 5-block aura buffs nearby mobs speed and armor"
 Warden,5,WARDEN,10492,4.0,40000,0.6,290,"ICE, POISON",None,None,"Siege Commander: 5-block aura buffs nearby mobs speed and armor"
-Ravager,1,RAVAGER,3000,3.0,2400,0.9,180,None,None,None,Heavy beast
-Ravager,2,RAVAGER,3600,4.0,3360,0.9,190,None,None,None,Armored plates
-Ravager,3,RAVAGER,4320,5.0,4704,0.9,200,None,None,None,Roar stun resistance
-Ravager,4,RAVAGER,5184,6.0,6584,0.6,210,None,None,None,Siege beast
-Ravager,5,RAVAGER,6220,7.0,9220,0.6,220,None,None,None,Elite siege beast
+Ravager,1,RAVAGER,3000,3.0,2400,0.9,180,"SLOW, ICE",None,None,Heavy beast
+Ravager,2,RAVAGER,3600,4.0,3360,0.9,190,"SLOW, ICE",None,None,Armored plates
+Ravager,3,RAVAGER,4320,5.0,4704,0.9,200,"SLOW, ICE",None,None,Roar stun resistance
+Ravager,4,RAVAGER,5184,6.0,6584,0.6,210,"SLOW, ICE",None,None,Siege beast
+Ravager,5,RAVAGER,6220,7.0,9220,0.6,220,"SLOW, ICE",None,None,Elite siege beast
 Hoglin,1,HOGLIN,900,2.0,1000,1.2,80,None,None,None,Brutal charge
 Hoglin,2,HOGLIN,1080,3.0,1400,1.2,85,None,None,None,Knockback resistance
 Hoglin,3,HOGLIN,1296,4.0,1960,1.2,90,None,None,None,Fierce tusks

@@ -29,13 +29,6 @@ import java.util.UUID;
 
 public class MobManager {
 
-    /**
-     * Global scaling coefficient applied to every mob's movement-speed attribute. Set to 0.2875 — a
-     * 15% bump over the previous 0.25 post-playtest value to quicken overall pacing.
-     * Applied once at spawn so it flows through to both velocity-driven and pathfinder-driven mobs.
-     */
-    private static final double GLOBAL_SPEED_COEFFICIENT = 0.2875;
-
     private final TowerDefense plugin;
     private final MobUpgradeRegistry upgradeRegistry;
     // Per-player queue tracks the exact tier of each queued mob: chain -> (tier -> count).
@@ -204,7 +197,8 @@ public class MobManager {
         };
     }
 
-    public Mob spawnMob(Match match, String arena, EntityType type, double speedMultiplier, double maxHealth, double armor, boolean immuneToSlow, boolean immuneToFire, int goldReward, int xpReward, String presetKey) {
+    public Mob spawnMob(Match match, String arena, EntityType type, double blocksPerSecond, double maxHealth, double armor, boolean immuneToSlow, boolean immuneToFire, int goldReward, int xpReward, String presetKey) {
+        if (match.getCurrentState() == com.pauljang.towerDefense.core.GameState.ENDED) return null; // still queued when the match ended
         java.util.Map<String, com.pauljang.towerDefense.data.TDWaypoint> graph = plugin.getWaypointConfigManager().getWaypointGraph(match, arena);
         if (graph.isEmpty() || !graph.containsKey("0")) {
             plugin.getLogger().warning("Cannot spawn mob: No starting waypoint '0' defined for arena " + arena + "!");
@@ -255,7 +249,7 @@ public class MobManager {
 
         // Every TD mob is velocity-driven, so fully strip its vanilla AI goals. This stops Witches
         // from pausing to drink potions and Wardens from aggroing onto other mobs along the path.
-        org.bukkit.Bukkit.getMobGoals().removeAllGoals(entity);
+        stopThinking(entity);
 
         // Eject any vanilla "jockey" rider (e.g. the skeleton a spider can randomly spawn carrying).
         // Left attached it rides the mob as a passenger, which both looks wrong and — via the mount
@@ -287,13 +281,6 @@ public class MobManager {
         // Store arena ID in container
         entity.getPersistentDataContainer().set(TDKeys.ARENA, PersistentDataType.STRING, arena);
 
-        // Prevent zombification for nether mobs in the overworld
-        if (entity instanceof org.bukkit.entity.Piglin piglin) {
-            piglin.setImmuneToZombification(true);
-        } else if (entity instanceof org.bukkit.entity.Hoglin hoglin) {
-            hoglin.setImmuneToZombification(true);
-        }
-
         // Set size if it's a Slime/Magma Cube. AI stays ENABLED: the movement task overrides the
         // entity's velocity every tick to push it along the track. setAI(false) removes the entity
         // from the horizontal-movement tick loop, so setVelocity() would be ignored and the mob
@@ -311,6 +298,9 @@ public class MobManager {
             entity.getPersistentDataContainer().set(TDKeys.SLOW_IMMUNE, PersistentDataType.BYTE, (byte) 1);
             entity.getPersistentDataContainer().set(TDKeys.FREEZE_IMMUNE, PersistentDataType.BYTE, (byte) 1);
         }
+        if (isSlowShieldActive) {
+            entity.getPersistentDataContainer().set(TDKeys.SLOW_SHIELDED, PersistentDataType.BYTE, (byte) 1);
+        }
         if (immuneToFire) {
             entity.getPersistentDataContainer().set(TDKeys.FIRE_IMMUNE, PersistentDataType.BYTE, (byte) 1);
         }
@@ -321,15 +311,7 @@ public class MobManager {
             kbResist.setBaseValue(1.0);
         }
 
-        // Set movement speed modifier — floor prevents entities with 0 base speed (e.g. Giant) from being immobile
-        {
-            org.bukkit.attribute.AttributeInstance speedAttr = entity.getAttribute(Attribute.MOVEMENT_SPEED);
-            if (speedAttr != null) {
-                double base = speedAttr.getBaseValue();
-                if (base < 0.05) base = 0.25;
-                speedAttr.setBaseValue(base * speedMultiplier * GLOBAL_SPEED_COEFFICIENT);
-            }
-        }
+        setSpeed(entity, blocksPerSecond);
 
         // Set max health modifier
         // The server caps max health at attributes.overrides in config/paper-global.yml (1024 by default),
@@ -382,17 +364,17 @@ public class MobManager {
      * Spawns a mob using the upgrade chain + tier from the registry,
      * applying equipment, mount, and flying attributes from the CSV profile.
      */
-    public void spawnMobByChain(Match match, String arena, String upgradeChain, int tier) {
-        spawnMobByChain(match, arena, upgradeChain, tier, null);
+    public Mob spawnMobByChain(Match match, String arena, String upgradeChain, int tier) {
+        return spawnMobByChain(match, arena, upgradeChain, tier, null);
     }
 
     /** As above, for a mob sent by a player, who gets its EXP when it dies. */
-    public void spawnMobByChain(Match match, String arena, String upgradeChain, int tier, UUID sender) {
+    public Mob spawnMobByChain(Match match, String arena, String upgradeChain, int tier, UUID sender) {
         String chain = upgradeChain.toLowerCase();
         MobStateProfile profile = upgradeRegistry.getProfile(chain, tier);
         if (profile == null) {
             plugin.getLogger().warning("No mob profile for '" + chain + "' tier " + tier);
-            return;
+            return null;
         }
 
         boolean isFlying = profile.getSpecialMechanics().contains("Flying") || profile.getSpecialMechanics().contains("flying");
@@ -430,9 +412,9 @@ public class MobManager {
         // Pass immuneToSlow=false here so spawnMob doesn't blanket-set both immunity keys; we set the
         // freeze and slow keys independently below. (spawnMob still applies the temporary SLOW_SHIELD
         // sabotage blanket immunity on its own.)
-        Mob entity = spawnMob(match, arena, profile.getEntityType(), profile.getSpeed() * armageddonMult,
+        Mob entity = spawnMob(match, arena, profile.getEntityType(), getSpeed(profile) * armageddonMult,
                 profile.getHp() * armageddonMult * armageddonGrowth, 0.0, false, fireImmune, killGold, xpReward, presetKey);
-        if (entity == null) return;
+        if (entity == null) return null;
         if (sender != null) {
             entity.getPersistentDataContainer().set(TDKeys.SENDER, PersistentDataType.STRING, sender.toString());
         }
@@ -541,7 +523,7 @@ public class MobManager {
                 // Strip the mount's wander/combat goals so it doesn't fight the velocity override,
                 // but keep its AI ENABLED so it physically moves when the tick loop sets its velocity.
                 if (mount instanceof Mob mountMob) {
-                    org.bukkit.Bukkit.getMobGoals().removeAllGoals(mountMob);
+                    stopThinking(mountMob);
                 }
                 // Mark ALL mounts as TD mobs (prevents burning in sunlight AND protects from player damage)
                 mount.getPersistentDataContainer().set(
@@ -549,6 +531,52 @@ public class MobManager {
                     PersistentDataType.BYTE, (byte) 1);
                 mount.addPassenger(entity);
             }
+        }
+        return entity;
+    }
+
+    /** The speed shown in the menus, which is also how fast the mob walks, in blocks per second. */
+    private double getSpeed(MobStateProfile profile) {
+        return profile.getSpeed() * plugin.getConfig().getDouble("combat.mob-speed-multiplier", 1.0);
+    }
+
+    private void setSpeed(Mob mob, double blocksPerSecond) {
+        double perTick = blocksPerSecond / GameClock.TICKS_PER_SECOND;
+        mob.getPersistentDataContainer().set(TDKeys.SPEED, PersistentDataType.DOUBLE, perTick);
+        org.bukkit.attribute.AttributeInstance attribute = mob.getAttribute(Attribute.MOVEMENT_SPEED);
+        if (attribute != null) attribute.setBaseValue(perTick);
+    }
+
+    /** The mob's own speed in blocks per tick, changed by the slowness and speed effects on it. */
+    private static double speedNow(Mob mob) {
+        double speed = mob.getPersistentDataContainer().getOrDefault(TDKeys.SPEED, PersistentDataType.DOUBLE, 0.1);
+        org.bukkit.attribute.AttributeInstance attribute = mob.getAttribute(Attribute.MOVEMENT_SPEED);
+        return attribute == null || attribute.getBaseValue() <= 0 ? speed : speed * attribute.getValue() / attribute.getBaseValue();
+    }
+
+    /**
+     * Stops a mob from doing anything by itself, so only the plugin moves it. A Hoglin would run at players and, after
+     * 15 seconds, turn into a new Zoglin that the plugin doesn't know.
+     */
+    public static void stopThinking(Mob mob) {
+        org.bukkit.Bukkit.getMobGoals().removeAllGoals(mob);
+        mob.setAware(false);
+        if (mob instanceof org.bukkit.entity.Piglin piglin) piglin.setImmuneToZombification(true);
+        if (mob instanceof org.bukkit.entity.Hoglin hoglin) hoglin.setImmuneToZombification(true);
+    }
+
+    /**
+     * Some zombies for a team that hasn't been sent any mobs for a while, so it can still earn gold. Nobody gets EXP
+     * for them. {@code gold} is for all of them together.
+     */
+    public void sendPityMobs(Match match, String arena, int tier, int count, int gold) {
+        for (int i = 0; i < count; i++) {
+            org.bukkit.Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                Mob mob = spawnMobByChain(match, arena, "zombie", tier);
+                if (mob == null) return;
+                mob.getPersistentDataContainer().set(TDKeys.GOLD_REWARD, PersistentDataType.INTEGER, Math.max(1, gold / count));
+                mob.getPersistentDataContainer().set(TDKeys.XP_REWARD, PersistentDataType.INTEGER, 0);
+            }, i * 20L);
         }
     }
 
@@ -599,7 +627,7 @@ public class MobManager {
         tdMobTeam.addEntry(zombie.getUniqueId().toString());
         zombie.setRemoveWhenFarAway(false);
         zombie.setPersistent(true);
-        org.bukkit.Bukkit.getMobGoals().removeAllGoals(zombie);
+        stopThinking(zombie);
 
         if (zombie.getEquipment() != null) {
             zombie.getEquipment().clear();
@@ -619,16 +647,12 @@ public class MobManager {
         zombie.getPersistentDataContainer().set(
             TDKeys.CASTLE_DAMAGE, PersistentDataType.INTEGER, 1);
 
-        // Set zombie stats (Tier 1 from CSV: HP=80, Speed=2.0)
+        // Set zombie stats (Tier 1 from CSV)
         org.bukkit.attribute.AttributeInstance kbResist = zombie.getAttribute(Attribute.KNOCKBACK_RESISTANCE);
         if (kbResist != null) kbResist.setBaseValue(1.0);
 
-        org.bukkit.attribute.AttributeInstance speedAttr = zombie.getAttribute(Attribute.MOVEMENT_SPEED);
-        if (speedAttr != null) {
-            double base = speedAttr.getBaseValue();
-            if (base < 0.05) base = 0.25;
-            speedAttr.setBaseValue(base * 2.0 * GLOBAL_SPEED_COEFFICIENT);
-        }
+        MobStateProfile zombieProfile = upgradeRegistry.getProfile("zombie", 1);
+        setSpeed(zombie, zombieProfile != null ? getSpeed(zombieProfile) : 2.0);
 
         org.bukkit.attribute.AttributeInstance maxHealthAttr = zombie.getAttribute(Attribute.MAX_HEALTH);
         if (maxHealthAttr != null) {
@@ -728,7 +752,7 @@ public class MobManager {
         tdMobTeam.addEntry(child.getUniqueId().toString());
         child.setRemoveWhenFarAway(false);
         child.setPersistent(true);
-        org.bukkit.Bukkit.getMobGoals().removeAllGoals(child);
+        stopThinking(child);
         child.setGravity(false);
 
         child.getPersistentDataContainer().set(TDKeys.MOB, PersistentDataType.BYTE, (byte) 1);
@@ -742,9 +766,7 @@ public class MobManager {
 
         org.bukkit.attribute.AttributeInstance kbResist = child.getAttribute(Attribute.KNOCKBACK_RESISTANCE);
         if (kbResist != null) kbResist.setBaseValue(1.0);
-        org.bukkit.attribute.AttributeInstance pSpeed = parentEntity.getAttribute(Attribute.MOVEMENT_SPEED);
-        org.bukkit.attribute.AttributeInstance cSpeed = child.getAttribute(Attribute.MOVEMENT_SPEED);
-        if (pSpeed != null && cSpeed != null) cSpeed.setBaseValue(pSpeed.getBaseValue());
+        setSpeed(child, parentEntity.getPersistentDataContainer().getOrDefault(TDKeys.SPEED, PersistentDataType.DOUBLE, 0.1) * 20);
         org.bukkit.attribute.AttributeInstance pHp = parentEntity.getAttribute(Attribute.MAX_HEALTH);
         org.bukkit.attribute.AttributeInstance cHp = child.getAttribute(Attribute.MAX_HEALTH);
         if (pHp != null && cHp != null) {
@@ -979,19 +1001,7 @@ public class MobManager {
                             updateHealthBar(mob.getEntity());
                         }
 
-                        // Damage Storm check
                         String mobArena = mob.getArena();
-                        if (plugin.getGameManager().isSpellActive(match, mobArena, "DAMAGE_STORM")) {
-                            if (tickCounter % 20 == 0) {
-                                double dps = plugin.getConfig().getDouble("spells.damage-storm.damage-per-second", 2.0);
-                                mob.getEntity().damage(dps);
-                                mob.getEntity().getWorld().spawnParticle(
-                                    org.bukkit.Particle.LAVA,
-                                    mob.getEntity().getLocation().add(0, 0.5, 0),
-                                    5, 0.2, 0.2, 0.2, 0.05
-                                );
-                            }
-                        }
 
                         // Poison damage-over-time.
                         org.bukkit.NamespacedKey poisonedUntilKey = TDKeys.POISONED_UNTIL;
@@ -1011,14 +1021,14 @@ public class MobManager {
                             }
                         }
 
-                        // Witches heal nearby allied mobs for a flat 5 HP every 30 seconds.
+                        // Witches heal nearby allied mobs every 30 seconds.
                         if (mob.getEntity() instanceof org.bukkit.entity.Witch witchHealer && tickCounter % 600 == 0) {
-                            double healAmount = 5.0;
+                            double healAmount = witchHeal(mob.getTier());
                             witchHealer.getWorld().spawnParticle(org.bukkit.Particle.HEART, witchHealer.getLocation().add(0, 2, 0), 3);
                             for (TDMob ally : match.getActiveMobs()) {
                                 org.bukkit.entity.Mob allyEnt = ally.getEntity();
                                 if (allyEnt == null || allyEnt.isDead() || !allyEnt.isValid()) continue;
-                                if (allyEnt.equals(witchHealer)) continue; // witches no longer heal themselves
+                                if (allyEnt instanceof org.bukkit.entity.Witch) continue; // neither itself nor other witches
                                 if (!ally.getArena().equals(mob.getArena())) continue;
                                 if (allyEnt.getLocation().distanceSquared(witchHealer.getLocation()) >= 25.0) continue;
                                 org.bukkit.attribute.AttributeInstance maxHpAttr = allyEnt.getAttribute(Attribute.MAX_HEALTH);
@@ -1170,8 +1180,8 @@ public class MobManager {
             return;
         }
 
-        boolean isFreezeActive = plugin.getGameManager().isSpellActive(match, mobArena, "FREEZE");
-        boolean isHasteActive = plugin.getGameManager().isSpellActive(match, mobArena, "HASTE_RUSH");
+        boolean isFreezeActive = plugin.getGameManager().isSpellActive(mobArena, "FREEZE");
+        boolean isHasteActive = plugin.getGameManager().isSpellActive(mobArena, "HASTE_RUSH");
         boolean isSlowImmune = mob.getEntity().getPersistentDataContainer().has(
             TDKeys.SLOW_IMMUNE,
             org.bukkit.persistence.PersistentDataType.BYTE
@@ -1224,9 +1234,7 @@ public class MobManager {
                 // Settle-timeout safety net: a large/slow mob (Warden, Giant) that can't quite reach its
                 // offset spot still settles after ~2s so it always begins sieging the castle.
                 if (fanDistSq > 0.45 && mob.incrementEndFanTicks() < 40) {
-                    double fanSpeed = 0.1;
-                    org.bukkit.attribute.AttributeInstance fanSpeedAttr = mob.getEntity().getAttribute(Attribute.MOVEMENT_SPEED);
-                    if (fanSpeedAttr != null) fanSpeed = fanSpeedAttr.getValue();
+                    double fanSpeed = speedNow(mob.getEntity());
                     if (isVelocityDriven(mob.getEntity(), heightOffset)) {
                         org.bukkit.util.Vector dir = fanLoc.clone().subtract(loc).toVector();
                         if (heightOffset <= 0.0) dir.setY(0);
@@ -1322,30 +1330,16 @@ public class MobManager {
             org.bukkit.util.Vector dir = targetLoc.clone().subtract(loc).toVector();
             double distanceSq = dir.lengthSquared();
 
-            double speed = 0.1;
-            org.bukkit.attribute.AttributeInstance speedAttr = mob.getEntity().getAttribute(Attribute.MOVEMENT_SPEED);
-            if (speedAttr != null) {
-                speed = speedAttr.getValue();
-            }
-            if (mob.getEntity().getType() == EntityType.SLIME) {
-                speed = 0.05; // Slimes move slowly
-            }
-
-            if (isFreezeActive && !isSlowImmune) {
-                speed = speed * slowMult;
-                if (currentTick % 20 == 0) {
-                    mob.getEntity().addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS, 40, 2, false, false, true));
-                }
-            }
-            if (isHasteActive) {
-                speed = speed * hasteMult;
-                if (currentTick % 20 == 0) {
-                    mob.getEntity().addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.SPEED, 40, 0, false, false, true));
-                }
+            // slowMult and hasteMult are the Freeze and Haste Rush spells; 1 when they are not active.
+            double speed = speedNow(mob.getEntity()) * slowMult * hasteMult;
+            if (mob.getEntity().getPersistentDataContainer().has(TDKeys.ARMAGEDDON_WITHER, PersistentDataType.BYTE)) {
+                // The Withers get a little faster every minute, up to twice as fast.
+                speed *= Math.min(2, 1 + plugin.getConfig().getDouble("game.armageddon-wither-speedup-percent") / 100 * match.getArmageddonMinutes());
             }
 
             if (distanceSq > 0.01) {
                 if (heightOffset <= 0.0) dir.setY(0);
+                if (dir.lengthSquared() < 1.0e-8) dir.setZ(1.0e-4); // exactly above the waypoint: any direction will do
                 dir.normalize();
 
                 // Update rotation smoothly
@@ -1435,6 +1429,8 @@ public class MobManager {
                     passenger.remove();
                 }
             }
+            clearEvokerShield(mob);
+            if (mob.getEntity().getVehicle() != null) mob.getEntity().getVehicle().remove();
             mob.getEntity().remove();
         }
         match.getActiveMobs().clear();
@@ -1567,7 +1563,20 @@ public class MobManager {
         playerQueues.clear();
     }
 
-    public void sendQueue(UUID uuid) {
+    /** What express delivery costs on top of the price of everything in the queue. */
+    public int getExpressCost(UUID uuid) {
+        double cost = 0;
+        for (Map.Entry<String, Map<Integer, Integer>> chain : getQueueByTier(uuid).entrySet()) {
+            for (Map.Entry<Integer, Integer> tier : chain.getValue().entrySet()) {
+                MobStateProfile profile = upgradeRegistry.getProfile(chain.getKey(), tier.getKey());
+                if (profile != null) cost += (int) profile.getPrice() * tier.getValue();
+            }
+        }
+        return (int) Math.ceil(cost * plugin.getConfig().getDouble("economy.express-delivery-percent") / 100);
+    }
+
+    /** Sends everything in the player's queue: one mob a second, or all at once with express delivery. */
+    public void sendQueue(UUID uuid, boolean express) {
         Map<String, Map<Integer, Integer>> queue = playerQueues.get(uuid);
         if (queue == null || queue.isEmpty()) return;
 
@@ -1600,21 +1609,24 @@ public class MobManager {
         queue.forEach((chain, tiers) -> tiers.forEach((tier, count) -> {
             if (count > 0) sent.add(Map.of("mob", chain, "tier", tier, "count", count));
         }));
-        plugin.getGameManager().logPlayerAction(uuid, "mob_send", "target_arena", targetArena, "mobs", sent);
+        plugin.getGameManager().logPlayerAction(uuid, "mob_send", "target_arena", targetArena, "mobs", sent, "express", express);
 
-        // Spawn mobs spaced 20 ticks (1.0s) apart to space out the wave
+        // Without express delivery, the mobs come 20 ticks (1 second) apart
         new BukkitRunnable() {
             int index = 0;
 
             @Override
             public void run() {
-                if (index >= spawnList.size()) {
-                    cancel();
-                    return;
-                }
-                QueuedSpawn qs = spawnList.get(index);
-                spawnMobByChain(match, targetArena, qs.chain(), qs.tier(), uuid);
-                index++;
+                do {
+                    if (index >= spawnList.size() || match.getCurrentState() != com.pauljang.towerDefense.core.GameState.ACTIVE) {
+                        cancel();
+                        return;
+                    }
+                    QueuedSpawn qs = spawnList.get(index);
+                    spawnMobByChain(match, targetArena, qs.chain(), qs.tier(), uuid);
+                    match.getLastMobsTick().put(targetArena, GameClock.now());
+                    index++;
+                } while (express);
             }
         }.runTaskTimer(plugin, 0L, 20L);
 
@@ -1710,6 +1722,12 @@ public class MobManager {
         gui.setItem(49, createGUIItem(Material.LIME_WOOL,
                 ChatColor.GREEN + "" + ChatColor.BOLD + "Send Wave",
                 sendWaveLore.toArray(new String[0])));
+        gui.setItem(50, createGUIItem(Material.CHEST_MINECART,
+                ChatColor.AQUA + "" + ChatColor.BOLD + "Express Delivery",
+                ChatColor.GRAY + "Send all queued mobs at the same time",
+                ChatColor.GRAY + "instead of one every second.",
+                ChatColor.GOLD + "Extra Cost: " + ChatColor.YELLOW + getExpressCost(player.getUniqueId()) + " Gold"
+                        + ChatColor.GRAY + " (" + plugin.getConfig().getInt("economy.express-delivery-percent") + "% of the queue)"));
         gui.setItem(51, createGUIItem(Material.NETHER_STAR,
                 ChatColor.GOLD + "" + ChatColor.BOLD + "Player Upgrades",
                 ChatColor.GRAY + "Open weapons & upgrades screen."));
@@ -1759,7 +1777,7 @@ public class MobManager {
             lore.add(ChatColor.DARK_GRAY + "HP: " + ChatColor.WHITE + (int) profile.getHp()
                     + "  Dmg: " + ChatColor.WHITE + Math.round(profile.getDamage() * mobDamageMultiplier() * 100) / 100.0);
             lore.add(ChatColor.DARK_GRAY + "Speed: " + ChatColor.WHITE
-                    + String.format("%.1f", profile.getSpeed()) + " Blocks/sec");
+                    + String.format("%.1f", getSpeed(profile)) + " Blocks/sec");
             if (!profile.getImmunities().isEmpty()) {
                 lore.add(ChatColor.AQUA + "Immune: " + String.join(", ", profile.getImmunities()));
             }
@@ -1776,6 +1794,17 @@ public class MobManager {
         meta.setLore(lore);
         item.setItemMeta(meta);
         return item;
+    }
+
+    /** Health a Witch of this tier gives each mob near it. */
+    private static int witchHeal(int tier) {
+        return switch (tier) {
+            case 2 -> 10;
+            case 3 -> 20;
+            case 4 -> 35;
+            case 5 -> 50;
+            default -> 5;
+        };
     }
 
     private ChatColor getTierColor(int tier) {
@@ -1860,7 +1889,7 @@ public class MobManager {
         if (mech != null && !mech.isEmpty() && !mech.equals("None")) {
             List<String> explain = new ArrayList<>();
             if (profile.getEntityType() == EntityType.BREEZE) explain.add(ChatColor.GRAY + "- Deflects all shots from Archer and Turret Towers, and from bows");
-            if (mech.contains("Heals other mobs")) explain.add(ChatColor.GRAY + "- Heals nearby allied mobs for 5 HP every 30 seconds (cannot heal itself)");
+            if (mech.contains("Heals other mobs")) explain.add(ChatColor.GRAY + "- Heals nearby allied mobs for " + witchHeal(tier) + " HP every 30 seconds (but no Witches)");
             if (mech.contains("Teleport Dodge")) explain.add(ChatColor.GRAY + "- 30% chance to dodge an attack and teleport");
             if (mech.contains("High Dodge Chance"))
                 explain.add(ChatColor.GRAY + "- Frequently deflects or dodges projectiles");
@@ -1888,7 +1917,7 @@ public class MobManager {
         lore.add(ChatColor.RED + "HP: " + ChatColor.WHITE + (int) profile.getHp());
         lore.add(ChatColor.DARK_RED + "Damage: " + ChatColor.WHITE + Math.round(profile.getDamage() * mobDamageMultiplier() * 100) / 100.0);
         lore.add(ChatColor.GREEN + "Speed: " + ChatColor.WHITE
-                + String.format("%.1f", profile.getSpeed()) + " Blocks/sec");
+                + String.format("%.1f", getSpeed(profile)) + " Blocks/sec");
         lore.add(ChatColor.LIGHT_PURPLE + "EXP Payout: " + ChatColor.WHITE + profile.getExpReward());
         lore.add("");
 

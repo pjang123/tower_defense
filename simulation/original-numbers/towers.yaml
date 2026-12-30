@@ -85,23 +85,23 @@ chorus:
       cost: 150
       range: 8.0
       damage: 0.0
-      cooldown: 880
+      cooldown: 1100
       teleport_back: 8.0
-      teleport_count: 1   # mobs moved at once
+      teleport_count: 2   # mobs moved at once
     2:
       cost: 250
       range: 10.0
       damage: 0.0
-      cooldown: 800
+      cooldown: 1000
       teleport_back: 12.0
       teleport_count: 3   # mobs moved at once
     3:
       cost: 400
       range: 12.0
       damage: 0.0
-      cooldown: 720
+      cooldown: 900
       teleport_back: 16.0
-      teleport_count: 5   # mobs moved at once
+      teleport_count: 6   # mobs moved at once
 
 redstone:
   name: "Redstone Tower"
@@ -522,6 +522,7 @@ gold:
         cooldown: 480
         gambling: true
         gambling_middle: 300
+        gambling_bad_luck: 1.0
         gambling_spread: 0.35
         gambling_jackpot: 1000000
         gambling_jackpot_one_in: 10000
@@ -531,9 +532,10 @@ gold:
         cost: 3000
         range: 9.0
         damage: 0.0
-        cooldown: 440
+        cooldown: 410
         gambling: true
         gambling_middle: 400
+        gambling_bad_luck: 0.75
         gambling_spread: 0.35
         gambling_jackpot: 1000000
         gambling_jackpot_one_in: 10000
@@ -543,9 +545,10 @@ gold:
         cost: 4500
         range: 10.0
         damage: 0.0
-        cooldown: 400
+        cooldown: 370
         gambling: true
         gambling_middle: 500
+        gambling_bad_luck: 0.5
         gambling_spread: 0.35
         gambling_jackpot: 1000000
         gambling_jackpot_one_in: 10000

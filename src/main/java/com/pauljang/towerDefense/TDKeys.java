@@ -27,6 +27,10 @@ public final class TDKeys {
     public static NamespacedKey CASTLE_DAMAGE;
     public static NamespacedKey IMMUNITIES;
     public static NamespacedKey SLOW_IMMUNE;
+    /** Sent during Slow Shield: also immune to the Chorus Tower. */
+    public static NamespacedKey SLOW_SHIELDED;
+    /** How fast the mob walks, in blocks per tick. Some mobs reset their own speed attribute, so that can't be used. */
+    public static NamespacedKey SPEED;
     public static NamespacedKey FREEZE_IMMUNE;
     public static NamespacedKey FIRE_IMMUNE;
     public static NamespacedKey FIRE_DAMAGE;
@@ -57,6 +61,8 @@ public final class TDKeys {
         FREEZE_IMMUNE = new NamespacedKey(plugin, "td_freeze_immune");
         FIRE_IMMUNE = new NamespacedKey(plugin, "td_fire_immune");
         FIRE_DAMAGE = new NamespacedKey(plugin, "td_fire_damage");
+        SLOW_SHIELDED = new NamespacedKey(plugin, "td_slow_shielded");
+        SPEED = new NamespacedKey(plugin, "td_speed");
         POISON_DAMAGE = new NamespacedKey(plugin, "td_poison_damage");
         FROZEN_UNTIL = new NamespacedKey(plugin, "td_frozen_until");
         POISONED_UNTIL = new NamespacedKey(plugin, "td_poisoned_until");

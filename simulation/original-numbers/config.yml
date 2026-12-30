@@ -8,8 +8,10 @@ game:
   max-castle-health: 1000
   # Whether Armageddon begins by itself. If false, it only comes when enough players vote for it (/td vote).
   armageddon-automatic: false
-  # Minutes into a multiplayer match when Armageddon begins by itself.
-  armageddon-minutes: 25
+  # Minutes into a multiplayer match when Armageddon begins by itself or, if it doesn't, when everyone is asked to vote.
+  armageddon-minutes: 30
+  # If the vote fails, everyone is asked again every this many minutes.
+  armageddon-vote-repeat-minutes: 10
   # Percent more health that sent mobs get for every minute of Armageddon, up to 20 times. 0 turns it off.
   armageddon-mob-growth: 0
   # Each Wither disables a tower about once every this many seconds when Armageddon begins.
@@ -18,6 +20,8 @@ game:
   armageddon-skull-doubling-minutes: 0
   # A Wither only disables towers within this many blocks of it as it walks the path. 0 reaches the whole map.
   armageddon-wither-radius: 15
+  # The Withers get this much percent faster every minute, up to twice as fast. 0 keeps them at the same speed.
+  armageddon-wither-speedup-percent: 5
   # A repair costs this share of everything paid for the tower, but at least its level 1 price.
   armageddon-repair-cost-percent: 0
   # After a repair, the Wither can't disable that tower again for this many seconds.
@@ -32,18 +36,30 @@ game:
 
 # Overall damage. 1.0 is normal, 0.5 is half.
 combat:
+  # 1.0 = mobs walk exactly as fast as the menu shows. The menu shows the changed speed.
+  mob-speed-multiplier: 1.0
   mob-damage-multiplier: 1.0      # damage mobs do to castles
   sword-damage-multiplier: 1.0
   bow-damage-multiplier: 1.0
 
 economy:
+  express-delivery-percent: 10    # what sending the whole queue at once costs, as a share of its price
   kill-gold-percent: 20           # gold for killing a mob, as a share of its price
   mob-unlock-cost-multiplier: 1.0 # EXP to unlock mob tiers. 1.0 is 400, 1200, 3000 and 6500 for tiers 2 to 5
 
+# When a team hasn't been sent any mobs for this long, some zombies come so that it can still earn gold. Nobody gets EXP for them.
+pity-mobs:
+  after-seconds: 60     # 0 turns them off
+  count: 5
+  gold: 100             # for all of them together
+  gold-per-minute: 40   # this much more for every minute the match has lasted
+
 # Spells configuration (costs in gold, durations in seconds)
 spells:
-  # How often each player can cast each spell in one match. 0 = no limit.
-  uses-per-match: 3
+  # How often each player can cast each spell until the next refresh. 0 = no limit.
+  uses-per-refresh: 3
+  # All uses come back every this many minutes. 0 = never.
+  refresh-minutes: 10
   overcharge:
     cost: 250
     duration: 10

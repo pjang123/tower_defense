@@ -265,6 +265,12 @@ public class TowerManager {
                     g.setCustomNameVisible(true);
                 });
             }
+            if (golem instanceof Mob m) {
+                com.pauljang.towerDefense.entities.MobManager.stopThinking(m); // moveGolem walks it
+                org.bukkit.attribute.AttributeInstance step = m.getAttribute(org.bukkit.attribute.Attribute.STEP_HEIGHT);
+                if (step != null) step.setBaseValue(1.5);
+            }
+            golemWalks.remove(tower);
             tower.setSpawnedGolem(golem);
         } else if (type == TowerType.HAPPY_GHAST) {
             if (tower.getSpawnedGhast() != null && tower.getSpawnedGhast().isValid()) {
@@ -341,7 +347,11 @@ public class TowerManager {
         for (org.bukkit.entity.Entity nearby : center.getWorld().getNearbyEntities(
                 boxCenter, boundsX / 2.0 + 0.5, boundsY / 2.0 + 1.0, boundsZ / 2.0 + 0.5)) {
             if (nearby instanceof Player trapped) {
-                trapped.teleport(center.clone().add(0, boundsY + 1, 0));
+                Location top = center.clone().add(0, boundsY + 1, 0);
+                top.setYaw(trapped.getLocation().getYaw()); // keep looking the same way
+                top.setPitch(trapped.getLocation().getPitch());
+                trapped.closeInventory(); // their menu may belong to a plot they are no longer standing at
+                trapped.teleport(top);
                 trapped.sendMessage(ChatColor.YELLOW + "You were moved to the top of the tower.");
             }
         }
@@ -536,8 +546,31 @@ public class TowerManager {
         Tower tower = placedTowers.remove(plotId);
         if (tower != null) {
             clearTowerBlocks(tower);
-            
-            // Clean up spawned entities
+            removeHelpers(tower);
+
+            // Clean up hologram ArmorStands
+            for (ArmorStand hologram : tower.getHolograms()) {
+                if (hologram != null && hologram.isValid()) {
+                    hologram.remove();
+                }
+            }
+            tower.getHolograms().clear();
+
+            if (tower.getType() == TowerType.REDSTONE) {
+                updateAllTowerHologramsInArena(plugin.getPlotConfigManager().getPlotArena(plotId));
+            }
+        }
+    }
+
+    /** The match is over: the towers stay standing, but everything they made that moves or makes noise goes. */
+    public void silence(Match match) {
+        for (Tower tower : placedTowers.values()) {
+            if (tower.getCenterLocation().getWorld().equals(match.getWorld())) removeHelpers(tower);
+        }
+    }
+
+    /** Removes everything the tower has spawned apart from its blocks: golems, ghasts, bees, mines and barrels. */
+    private void removeHelpers(Tower tower) {
             if (tower.getSpawnedGolem() != null && tower.getSpawnedGolem().isValid()) {
                 tower.getSpawnedGolem().remove();
             }
@@ -569,19 +602,6 @@ public class TowerManager {
                 barrel.remove();
             }
             tower.getGoldBarrels().clear();
-
-            // Clean up hologram ArmorStands
-            for (ArmorStand hologram : tower.getHolograms()) {
-                if (hologram != null && hologram.isValid()) {
-                    hologram.remove();
-                }
-            }
-            tower.getHolograms().clear();
-
-            if (tower.getType() == TowerType.REDSTONE) {
-                updateAllTowerHologramsInArena(plugin.getPlotConfigManager().getPlotArena(plotId));
-            }
-        }
     }
 
     private void startTowerTicker() {
@@ -639,7 +659,7 @@ public class TowerManager {
                             double range = tower.getRange();
                             String arena = plugin.getPlotConfigManager().getPlotArena(tower.getPlotId());
                             for (Tower other : placedTowers.values()) {
-                                if (other != tower && other.getType() != TowerType.REDSTONE) {
+                                if (other != tower && canBeBoosted(other)) {
                                     String otherArena = plugin.getPlotConfigManager().getPlotArena(other.getPlotId());
                                     if (arena.equals(otherArena) && other.getCenterLocation().distanceSquared(center) <= range * range) {
                                         Location otherHolo = other.getCenterLocation().clone().add(0, 3.5, 0);
@@ -679,65 +699,8 @@ public class TowerManager {
                         }
                     }
 
-                    // Golem pathing movement tick: wander along the track within 3 blocks, or chase within range radius
                     if (tower.getType() == TowerType.GOLEM && tower.getSpawnedGolem() != null && tower.getSpawnedGolem().isValid()) {
-                        org.bukkit.entity.LivingEntity golem = tower.getSpawnedGolem();
-                        if (golem instanceof org.bukkit.entity.Mob golemMob && tick % 5 == 0) {
-                            String golemArena = plugin.getPlotConfigManager().getPlotArena(tower.getPlotId());
-                            Mob nearestTrackMob = null;
-                            double nearestDistSq = Double.MAX_VALUE;
-                            double maxRangeSq = tower.getRange() * tower.getRange();
-
-                            // 1. Target Mobs inside the range radius
-                            for (Mob candidate : getMobsInRadius(tower.getCenterLocation(), tower.getRange(), golemArena)) {
-                                double dSq = reachSquared(candidate, golem.getLocation());
-                                if (dSq < nearestDistSq) {
-                                    nearestDistSq = dSq;
-                                    nearestTrackMob = candidate;
-                                }
-                            }
-
-                            if (nearestTrackMob != null) {
-                                // Double check the target hasn't wandered completely outside tower's maximum range radius
-                                if (reachSquared(nearestTrackMob, tower.getCenterLocation()) <= maxRangeSq) {
-                                    Location chase = nearestTrackMob.getLocation();
-                                    if (isBreeze(nearestTrackMob)) chase.setY(golem.getLocation().getY()); // walk below it
-                                    golemMob.getPathfinder().moveTo(chase, 1.25);
-                                    golemMob.setTarget(nearestTrackMob);
-                                } else {
-                                    nearestTrackMob = null; // Target is too far outside radius bounds, go to idle wander instead
-                                }
-                            }
-
-                            // 2. Idle Wander Logic (Runs when no target mobs are nearby or target leaves radius)
-                            if (nearestTrackMob == null) {
-                                golemMob.setTarget(null);
-
-                                // Patrol back and forth along the path, staying strictly inside the radius.
-                                // Every 60 ticks head for the in-range track point farthest from the golem so it
-                                // oscillates between the ends of its lane instead of wandering off the path.
-                                if (tick % 60 == 0) {
-                                    java.util.List<Location> track = getTrackLocationsWithinRange(tower);
-                                    if (!track.isEmpty()) {
-                                        Location golemLoc = golem.getLocation();
-                                        Location destination = track.get(0);
-                                        double farthestSq = -1.0;
-                                        for (Location l : track) {
-                                            double dSq = l.distanceSquared(golemLoc);
-                                            if (dSq > farthestSq) {
-                                                farthestSq = dSq;
-                                                destination = l;
-                                            }
-                                        }
-                                        // Track points come from getTrackLocationsWithinRange, so they are
-                                        // already guaranteed to sit within the tower's radius.
-                                        golemMob.getPathfinder().moveTo(destination.clone(), 1.0);
-                                    } else {
-                                        golemMob.getPathfinder().moveTo(tower.getCenterLocation(), 1.0);
-                                    }
-                                }
-                            }
-                        }
+                        moveGolem(tower, tower.getSpawnedGolem(), tick);
                     }
 
                     // Dripstone T2+: spawn landmine-style hazards over time that tag passing mobs as
@@ -797,6 +760,133 @@ public class TowerManager {
                 tick++;
             }
         }.runTaskTimer(plugin, 0L, 1L); // Tick every 50ms
+    }
+
+    /** A point on the mobs' path, about one block from the points it is connected to. */
+    private static final class PathPoint {
+        final Location at;
+        final java.util.List<PathPoint> next = new java.util.ArrayList<>(); // in both directions
+        PathPoint(Location at) { this.at = at; }
+
+        double distanceSquared(Location from) {
+            return Math.pow(at.getX() - from.getX(), 2) + Math.pow(at.getZ() - from.getZ(), 2);
+        }
+    }
+
+    /** Where a golem may walk and where it is going. */
+    private static final class GolemWalk {
+        double range;
+        java.util.List<PathPoint> points = new java.util.ArrayList<>();
+        PathPoint step; // the point it is walking to right now
+        PathPoint patrol; // the end of its stretch of path that it is headed for when there is nothing to fight
+        boolean chasing;
+    }
+
+    private final java.util.Map<Tower, GolemWalk> golemWalks = new java.util.WeakHashMap<>();
+
+    /** The part of the mobs' path within the tower's range, as points a golem can walk along. */
+    private java.util.List<PathPoint> pathPointsInRange(Tower tower) {
+        var graph = plugin.getWaypointConfigManager().getWaypointGraph(plugin.getPlotConfigManager().getPlotArena(tower.getPlotId()));
+        java.util.Map<String, PathPoint> waypoints = new java.util.HashMap<>();
+        java.util.List<PathPoint> all = new java.util.ArrayList<>();
+        if (graph == null) return all;
+        graph.forEach((id, wp) -> {
+            if (wp.getLocation() == null) return;
+            waypoints.put(id, new PathPoint(wp.getLocation()));
+            all.add(waypoints.get(id));
+        });
+        for (var entry : graph.entrySet()) {
+            for (String nextId : entry.getValue().getNextIds()) {
+                PathPoint from = waypoints.get(entry.getKey()), to = waypoints.get(nextId);
+                if (from == null || to == null) continue;
+                int steps = Math.max(1, (int) Math.ceil(from.at.distance(to.at)));
+                PathPoint last = from;
+                for (int i = 1; i <= steps; i++) {
+                    PathPoint point = to;
+                    if (i < steps) {
+                        point = new PathPoint(from.at.clone().add(to.at.clone().subtract(from.at).toVector().multiply((double) i / steps)));
+                        all.add(point);
+                    }
+                    last.next.add(point);
+                    point.next.add(last);
+                    last = point;
+                }
+            }
+        }
+        double rangeSq = tower.getRange() * tower.getRange();
+        all.removeIf(p -> p.distanceSquared(tower.getCenterLocation()) > rangeSq);
+        for (PathPoint p : all) p.next.retainAll(all);
+        return all;
+    }
+
+    private static PathPoint nearest(java.util.Collection<PathPoint> points, Location to) {
+        return points.stream().min(java.util.Comparator.comparingDouble(p -> p.distanceSquared(to))).orElse(null);
+    }
+
+    /**
+     * Walks a golem along the mobs' path, never off it: to the nearest mob it can reach, or up and down its
+     * stretch of path if there is none. Moves it every tick and decides where to go four times a second.
+     */
+    private void moveGolem(Tower tower, org.bukkit.entity.LivingEntity golem, long tick) {
+        GolemWalk walk = golemWalks.computeIfAbsent(tower, t -> new GolemWalk());
+        if (walk.range != tower.getRange()) { // new, or the tower was upgraded
+            walk.range = tower.getRange();
+            walk.points = pathPointsInRange(tower);
+            walk.step = walk.patrol = null;
+        }
+        if (walk.points.isEmpty()) return;
+        Location at = golem.getLocation();
+
+        if (tick % 5 == 0 || walk.step == null) {
+            PathPoint here = nearest(walk.points, at);
+            if (here.distanceSquared(at) > 9 || Math.abs(here.at.getY() - at.getY()) > 5) { // pushed or fallen off the path
+                golem.teleport(here.at.clone().add(0, 1, 0));
+                at = golem.getLocation();
+            }
+            // Everywhere it can walk from here without leaving the range, and the way there.
+            java.util.Map<PathPoint, PathPoint> cameFrom = new java.util.LinkedHashMap<>();
+            cameFrom.put(here, here);
+            java.util.ArrayDeque<PathPoint> open = new java.util.ArrayDeque<>(java.util.List.of(here));
+            while (!open.isEmpty()) {
+                PathPoint point = open.poll();
+                for (PathPoint next : point.next) {
+                    if (cameFrom.putIfAbsent(next, point) == null) open.add(next);
+                }
+            }
+
+            PathPoint goal = null;
+            double closest = Double.MAX_VALUE;
+            String arena = plugin.getPlotConfigManager().getPlotArena(tower.getPlotId());
+            for (Mob mob : getMobsInRadius(tower.getCenterLocation(), tower.getRange(), arena)) {
+                PathPoint near = nearest(cameFrom.keySet(), mob.getLocation());
+                double distance = near.distanceSquared(at);
+                if (near.distanceSquared(mob.getLocation()) <= 9 && distance < closest) { // a mob on a part of the path it can reach
+                    closest = distance;
+                    goal = near;
+                }
+            }
+            walk.chasing = goal != null;
+            if (goal == null) {
+                if (walk.patrol == null || walk.patrol == here || !cameFrom.containsKey(walk.patrol)) {
+                    walk.patrol = cameFrom.keySet().stream().max(java.util.Comparator.comparingDouble(p -> p.distanceSquared(here.at))).orElse(here);
+                }
+                goal = walk.patrol;
+            }
+            // Follow the way back from the goal to the first step from here.
+            walk.step = goal;
+            while (cameFrom.get(walk.step) != here && walk.step != here) walk.step = cameFrom.get(walk.step);
+        }
+
+        org.bukkit.util.Vector way = walk.step.at.toVector().subtract(at.toVector()).setY(0);
+        double left = way.length();
+        double speed = (walk.chasing ? 3.0 : 1.5) / GameClock.TICKS_PER_SECOND;
+        double fall = golem.getVelocity().getY();
+        if (left < 0.1) {
+            golem.setVelocity(new org.bukkit.util.Vector(0, fall, 0));
+            return;
+        }
+        golem.setRotation((float) Math.toDegrees(Math.atan2(-way.getX(), way.getZ())), 0f);
+        golem.setVelocity(way.multiply(Math.min(speed, left) / left).setY(fall));
     }
 
     // Cooldown with the same overcharge/redstone modifiers the generic attack flow applies
@@ -1485,7 +1575,7 @@ public class TowerManager {
                     newVehicle = finalTeleportLoc.getWorld().spawnEntity(finalTeleportLoc, vehicleType);
                     // Configure vehicle - use scoreboard team for collision
                     if (newVehicle instanceof org.bukkit.entity.Mob vehicleMob) {
-                        org.bukkit.Bukkit.getMobGoals().removeAllGoals(vehicleMob);
+                        com.pauljang.towerDefense.entities.MobManager.stopThinking(vehicleMob);
                         org.bukkit.scoreboard.Scoreboard scoreboard = org.bukkit.Bukkit.getScoreboardManager().getMainScoreboard();
                         org.bukkit.scoreboard.Team tdMobTeam = scoreboard.getTeam("td_mobs");
                         if (tdMobTeam == null) {
@@ -1523,7 +1613,11 @@ public class TowerManager {
                 tdMobTeam.addEntry(newEntity.getUniqueId().toString());
                 newEntity.setRemoveWhenFarAway(false);
                 newEntity.setPersistent(true);
-                org.bukkit.Bukkit.getMobGoals().removeAllGoals(newEntity);
+                com.pauljang.towerDefense.entities.MobManager.stopThinking(newEntity);
+                // First of all, because it changes a slime's health and speed as well
+                if (newEntity instanceof org.bukkit.entity.Slime newSlime && finalTarget instanceof org.bukkit.entity.Slime oldSlime) {
+                    newSlime.setSize(oldSlime.getSize());
+                }
 
                 // Copy ALL attributes from old entity to new entity
                 if (maxHealthAttr != null) {
@@ -1575,6 +1669,11 @@ public class TowerManager {
                 // Copy baby/adult state for zombies
                 if (newEntity instanceof org.bukkit.entity.Zombie newZombie && finalTarget instanceof org.bukkit.entity.Zombie oldZombie) {
                     newZombie.setBaby(oldZombie.isBaby());
+                }
+
+                // Copy the charge of creepers
+                if (newEntity instanceof org.bukkit.entity.Creeper newCreeper && finalTarget instanceof org.bukkit.entity.Creeper oldCreeper) {
+                    newCreeper.setPowered(oldCreeper.isPowered());
                 }
 
                 // Copy gravity
@@ -2237,6 +2336,7 @@ public class TowerManager {
      * keyword (case-insensitive), e.g. "POISON", "CHORUS", "ICE", "SLOW".
      */
     private boolean isMobImmuneToTower(Mob mob, String towerKeyword) {
+        if (towerKeyword.equals("CHORUS") && mob.getPersistentDataContainer().has(TDKeys.SLOW_SHIELDED, org.bukkit.persistence.PersistentDataType.BYTE)) return true;
         String immunities = mob.getPersistentDataContainer().get(
                 TDKeys.IMMUNITIES,
                 org.bukkit.persistence.PersistentDataType.STRING);
@@ -2244,8 +2344,13 @@ public class TowerManager {
         return immunities.toUpperCase().contains(towerKeyword.toUpperCase());
     }
 
+    /** Redstone Towers speed up every tower except each other and Chorus Towers. */
+    private static boolean canBeBoosted(Tower tower) {
+        return tower.getType() != TowerType.REDSTONE && tower.getType() != TowerType.CHORUS;
+    }
+
     private boolean isRedstoneBoosted(Tower targetTower) {
-        if (targetTower.getType() == TowerType.REDSTONE) return false;
+        if (!canBeBoosted(targetTower)) return false;
         Location targetLoc = targetTower.getCenterLocation();
         String targetArena = plugin.getPlotConfigManager().getPlotArena(targetTower.getPlotId());
         
@@ -2362,6 +2467,68 @@ public class TowerManager {
         }
     }
 
+    /** Shift-clicking a tower: repairs it with gold if it is withered, otherwise upgrades it, without opening its menu. */
+    public void shiftClickTower(Player player, String plotId) {
+        Tower tower = getTower(plotId);
+        if (tower == null) return;
+        if (tower.isArmageddonDisabled()) repairTower(player, tower, false);
+        else upgradeTower(player, tower);
+    }
+
+    /** Pays to repair a withered tower, with EXP or with gold. */
+    public void repairTower(Player player, Tower tower, boolean withExp) {
+        int cost = withExp ? getReenableXpCost(tower) : getReenableGoldCost(tower);
+        String currency = withExp ? "TD XP" : "Gold";
+        boolean paid = withExp ? plugin.getGameManager().removeExp(player.getUniqueId(), cost) : plugin.getGameManager().removeGold(player.getUniqueId(), cost);
+        if (!paid) {
+            player.sendMessage(ChatColor.RED + "Not enough " + currency + "! Requires " + cost + " " + (withExp ? "XP" : "Gold") + ".");
+            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
+            return;
+        }
+        reenableTower(tower);
+        plugin.getGameManager().logPlayerAction(player.getUniqueId(), "tower_reenable", "plot", tower.getPlotId(), withExp ? "xp_cost" : "gold_cost", cost);
+        player.closeInventory();
+        player.sendMessage(ChatColor.GREEN + "Tower re-enabled for " + cost + " " + currency + "!" + describeWitherProtection(tower));
+        player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
+    }
+
+    /** Pays for the tower's next level. Opens the path menu instead if the tower has to choose a path first. Returns true if it was upgraded. */
+    public boolean upgradeTower(Player player, Tower tower) {
+        if (isBranchingType(tower.getType()) && tower.getLevel() == 1 && !tower.hasPath()) {
+            player.closeInventory();
+            openPathPickerGUI(player, tower.getPlotId(), tower.getType());
+            return false;
+        }
+        int cost = tower.getUpgradeCost();
+        if (cost == -1 || !plugin.getGameManager().removeGold(player.getUniqueId(), cost)) {
+            player.sendMessage(ChatColor.RED + (cost == -1 ? "Tower is already at the maximum level!" : "Not enough Gold! Requires " + cost + " Gold."));
+            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
+            return false;
+        }
+        finishUpgrade(player, tower, cost);
+        if (tower.getType() == TowerType.REDSTONE) {
+            updateAllTowerHologramsInArena(plugin.getPlotConfigManager().getPlotArena(tower.getPlotId()));
+        }
+        player.sendMessage(ChatColor.GREEN + "Upgraded " + tower.getType().getDisplayName() + ChatColor.GREEN + " to Level " + tower.getLevel() + "! (" + cost + " Gold)");
+        player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
+        return true;
+    }
+
+    /** Raises a tower by one level once it has been paid for. */
+    public void finishUpgrade(Player player, Tower tower, int cost) {
+        tower.incrementLevel();
+        plugin.getGameManager().logPlayerAction(player.getUniqueId(), "tower_upgrade",
+                "plot", tower.getPlotId(), "tower", tower.getType().name().toLowerCase(), "path", tower.getPathId(),
+                "level", tower.getLevel(), "gold_cost", cost);
+        // The bees come back by themselves, with the strength of the new level.
+        for (org.bukkit.entity.Bee bee : tower.getSpawnedBees()) {
+            if (bee != null && bee.isValid()) bee.remove();
+        }
+        tower.getSpawnedBees().clear();
+        buildTowerStructure(tower);
+        updateHologram(tower);
+    }
+
     public void openManageTowerGUI(Player player, String plotId) {
         Tower tower = getTower(plotId);
         if (tower == null) return;
@@ -2428,6 +2595,9 @@ public class TowerManager {
                 ChatColor.GRAY + "Attack Speed: " + ChatColor.YELLOW + String.format("%.1fs", tower.getCooldown() / 20.0)));
             if (usesTargeting(tower)) {
                 stats.add(ChatColor.GRAY + "Targeting: " + ChatColor.YELLOW + tower.getTargetingMode().getDisplayName());
+            }
+            if (tower.getType() == TowerType.CHORUS) {
+                stats.add(ChatColor.GRAY + "Mobs teleported at once: " + ChatColor.YELLOW + "up to " + chorusCount(tower.getLevel()));
             } else if (tower.getType() == TowerType.ICE) {
                 stats.add(ChatColor.GRAY + "Freeze Radius: " + ChatColor.YELLOW + freezeRadius(tower.getLevel()));
             }
@@ -2492,6 +2662,11 @@ public class TowerManager {
                 } else if (tower.getType() == TowerType.DRIPSTONE) {
                     lore.add(ChatColor.GRAY + " - Spikes: " + ChatColor.YELLOW + spikeCount(tower.getLevel()) + ChatColor.GREEN + " -> " + spikeCount(nextLvl));
                 }
+                if ("gambling".equals(tower.getPathId())) {
+                    lore.add(ChatColor.GRAY + " - Usual prize: " + ChatColor.YELLOW + (int) gamblingStat(tower, "gambling_middle", 500) + ChatColor.GREEN + " -> "
+                            + (int) plugin.getTowerConfigManager().getStat(TowerType.GOLD, "gambling", nextLvl, "gambling_middle", 500.0));
+                    lore.add(ChatColor.GRAY + " - Bad luck: " + ChatColor.YELLOW + gamblingBadLuck(tower.getLevel()) + ChatColor.GREEN + " -> " + gamblingBadLuck(nextLvl));
+                }
                 if (tower.getType() == TowerType.ICE) {
                     lore.add(ChatColor.GRAY + " - Freeze Radius: " + ChatColor.YELLOW + freezeRadius(tower.getLevel()) + ChatColor.GREEN + " -> " + freezeRadius(nextLvl));
                 }
@@ -2513,6 +2688,7 @@ public class TowerManager {
         if (tower.getType() == TowerType.REDSTONE) {
             java.util.List<String> affectedLores = new java.util.ArrayList<>();
             affectedLores.add(ChatColor.GRAY + "Provides a " + ChatColor.RED + "30% attack speed boost" + ChatColor.GRAY + " (x0.7 Cooldown) to nearby towers.");
+            affectedLores.add(ChatColor.GRAY + "Does not affect Chorus Towers.");
             affectedLores.add(ChatColor.GRAY + "Range: " + ChatColor.YELLOW + tower.getRange() + " blocks");
             affectedLores.add("");
             affectedLores.add(ChatColor.GOLD + "Affected Towers:");
@@ -2523,7 +2699,7 @@ public class TowerManager {
             int count = 0;
             
             for (Tower other : placedTowers.values()) {
-                if (other != tower && other.getType() != TowerType.REDSTONE) {
+                if (other != tower && canBeBoosted(other)) {
                     String otherArena = plugin.getPlotConfigManager().getPlotArena(other.getPlotId());
                     if (rsArena.equals(otherArena) && other.getCenterLocation().distanceSquared(rsLoc) <= range * range) {
                         affectedLores.add(ChatColor.YELLOW + " - " + other.getType().getDisplayName() + " (" + other.getPlotId() + ") [Lvl " + other.getLevel() + "]");
@@ -2832,11 +3008,14 @@ public class TowerManager {
 
         // --- Events (7000..9999) ---
         int e = roll - 7000; // 0..2999
+        boolean good = e >= 1000 && e < 1700 || e >= 2500 && e < 2850;
+        // Higher levels turn part of the bad events into the small damage buff.
+        if (!good && rng.nextDouble() >= gamblingStat(tower, "gambling_bad_luck", 1.0)) e = 1000;
         if (e < 1000) {                         // 10.0%  minor weakness (bad, mild)
             player.addPotionEffect(new PotionEffect(PotionEffectType.WEAKNESS, 120, 0));
             gamblingEventFeedback(player, loc, ChatColor.RED, "Snake Eyes",
                     "You feel weakened... (Weakness 6s)", Sound.ENTITY_WITCH_AMBIENT, false);
-        } else if (e < 1700) {                  // 7.0%   minor tower damage buff (good)
+        } else if (e < 1700 || e >= 2500 && e < 2700) { // 9.0%   minor tower damage buff (good)
             applyOwnerTowerDamageBuff(tower, 1.25, GameClock.seconds(15));
             gamblingEventFeedback(player, loc, ChatColor.GREEN, "Lucky Streak",
                     "Your towers deal +25% damage for 15s!", Sound.BLOCK_NOTE_BLOCK_BELL, true);
@@ -2844,8 +3023,8 @@ public class TowerManager {
             applyOwnerTowerCooldownPenalty(tower, 1.5, GameClock.seconds(12));
             gamblingEventFeedback(player, loc, ChatColor.RED, "Rusted Gears",
                     "Your towers fire 50% slower for 12s!", Sound.BLOCK_ANVIL_LAND, false);
-        } else if (e < 2700) {                  // 4.0%   small mob wave to own path (bad)
-            int sent = sendMobsToOwnerPath(tower, 3, 1, 2);
+        } else if (e < 2500) {                  // 2.0%   small mob wave to own path (bad)
+            int sent = sendMobsToOwnerPath(tower, 3, 1, 2, 300);
             gamblingEventFeedback(player, loc, ChatColor.RED, "Bad Beat",
                     sent + " mob(s) breach your own path!", Sound.ENTITY_ZOMBIE_AMBIENT, false);
         } else if (e < 2850) {                  // 1.5%   major tower damage buff (good, strong)
@@ -2861,7 +3040,7 @@ public class TowerManager {
             gamblingEventFeedback(player, loc, ChatColor.DARK_RED, "Seized Up",
                     "Your towers grind to a crawl for 18s!", Sound.BLOCK_ANVIL_DESTROY, false);
         } else {                                // 0.1%   large mob wave (bad, strong)
-            int sent = sendMobsToOwnerPath(tower, 6, 2, 4);
+            int sent = sendMobsToOwnerPath(tower, 6, 2, 4, 1200);
             gamblingEventFeedback(player, loc, ChatColor.DARK_RED, "House Wins",
                     sent + " mobs swarm your own path!", Sound.ENTITY_WITHER_SPAWN, false);
         }
@@ -2892,6 +3071,11 @@ public class TowerManager {
         gamblingEventFeedback(player, loc, ChatColor.DARK_RED, "BLACKOUT!",
                 "All your towers were sold!", Sound.ENTITY_WITHER_SPAWN, false);
         player.sendMessage(ChatColor.RED + "Your gamble went terribly wrong: all your towers were sold! You got " + refund + " Gold back.");
+    }
+
+    /** The share of a Gambling Tower's barrels that hold a bad event, such as "9.8%". */
+    private String gamblingBadLuck(int level) {
+        return String.format(java.util.Locale.US, "%.1f%%", 19.5 * plugin.getTowerConfigManager().getStat(TowerType.GOLD, "gambling", level, "gambling_bad_luck", 1.0));
     }
 
     private double gamblingStat(Tower tower, String key, double fallback) {
@@ -2981,19 +3165,25 @@ public class TowerManager {
         }
     }
 
-    /** Spawns {@code count} mobs of a random chain (tier in [minTier,maxTier]) onto the owner's own path. */
-    private int sendMobsToOwnerPath(Tower tower, int count, int minTier, int maxTier) {
+    /** Sends {@code count} mobs of one random kind and tier onto the owner's own path, none worth more than {@code maxPrice}. */
+    private int sendMobsToOwnerPath(Tower tower, int count, int minTier, int maxTier, int maxPrice) {
         java.util.UUID owner = tower.getOwnerId();
         if (owner == null) return 0;
         Match match = plugin.getGameManager().getPlayerMatch(owner);
         if (match == null) return 0;
         String arena = plugin.getPlotConfigManager().getPlotArena(tower.getPlotId());
-        java.util.List<String> chains = plugin.getMobManager().getUpgradeRegistry().getAvailableChains();
-        if (chains.isEmpty()) return 0;
-        java.util.concurrent.ThreadLocalRandom rng = java.util.concurrent.ThreadLocalRandom.current();
-        String chain = chains.get(rng.nextInt(chains.size()));
-        int maxTierForChain = plugin.getMobManager().getUpgradeRegistry().getMaxTier(chain);
-        int tier = Math.min(maxTierForChain, rng.nextInt(minTier, maxTier + 1));
+        var registry = plugin.getMobManager().getUpgradeRegistry();
+        java.util.List<com.pauljang.towerDefense.entities.MobStateProfile> choices = new java.util.ArrayList<>();
+        for (String name : registry.getAvailableChains()) {
+            for (int t = minTier; t <= maxTier; t++) {
+                var profile = registry.getProfile(name, t);
+                if (profile != null && profile.getPrice() <= maxPrice) choices.add(profile);
+            }
+        }
+        if (choices.isEmpty()) return 0;
+        var chosen = choices.get(java.util.concurrent.ThreadLocalRandom.current().nextInt(choices.size()));
+        String chain = chosen.getUpgradeChain();
+        int tier = chosen.getTier();
         for (int i = 0; i < count; i++) {
             // Stagger spawns so they don't all stack on waypoint 0.
             org.bukkit.Bukkit.getScheduler().runTaskLater(plugin,
@@ -3027,7 +3217,7 @@ public class TowerManager {
         center.getWorld().playSound(center, Sound.ENTITY_CREEPER_PRIMED, 1.2f, 0.6f);
         if (disabled > 0) {
             center.getWorld().playSound(center, Sound.BLOCK_BEACON_DEACTIVATE, 1.0f, 0.8f);
-            for (Player p : org.bukkit.Bukkit.getOnlinePlayers()) {
+            for (Player p : center.getWorld().getPlayers()) {
                 if (arena.equals(plugin.getGameManager().getPlayerArena(p.getUniqueId()))) {
                     p.sendMessage(ChatColor.DARK_GREEN + "" + ChatColor.BOLD + "[Charged Creeper] "
                             + ChatColor.RED + disabled + " tower(s) disabled for " + GameClock.toSecondsCeil(durationTicks) + "s!");
@@ -3138,8 +3328,8 @@ public class TowerManager {
             ChatColor.GRAY + "Damage: " + ChatColor.YELLOW + chorusDamage + " HP",
             ChatColor.GRAY + "Teleport Cooldown: " + ChatColor.YELLOW + chorusSpeed + "s",
             "",
-            ChatColor.GRAY + "Teleports leading mob backwards on path.",
-            ChatColor.GRAY + "T2: " + chorusCount(2) + " mobs at once. T3: " + chorusCount(3) + " mobs."
+            ChatColor.GRAY + "Teleports the leading mobs backwards on the path.",
+            ChatColor.GRAY + "T1: " + chorusCount(1) + " mob at once. T2: up to " + chorusCount(2) + ". T3: up to " + chorusCount(3) + "."
         ));
 
         // Slot 14: Redstone Tower
@@ -3488,6 +3678,7 @@ public class TowerManager {
                 double jackpot = plugin.getTowerConfigManager().getStat(type, path, level, "gambling_jackpot", 1_000_000.0);
                 lore.add(ChatColor.GRAY + "Payout: usually around " + ChatColor.YELLOW + String.format(java.util.Locale.US, "%,.0f Gold", middle));
                 lore.add(ChatColor.GRAY + "Jackpot: " + ChatColor.GOLD + String.format(java.util.Locale.US, "%,.0f Gold", jackpot) + ChatColor.GRAY + " (super rare)");
+                lore.add(ChatColor.GRAY + "Bad luck: " + ChatColor.RED + gamblingBadLuck(level) + ChatColor.GRAY + " of barrels");
                 lore.add(ChatColor.DARK_PURPLE + "Risk: barrels may help " + ChatColor.GRAY + "or " + ChatColor.RED + "harm" + ChatColor.GRAY + " you!");
             }
         }

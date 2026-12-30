@@ -378,6 +378,7 @@ public class GameManager {
                 // still read the global state. Without this the match world loads and players spawn,
                 // but nothing actually runs — the "game never starts" symptom.
                 currentState = GameState.ACTIVE;
+                keepPathsLoaded(match);
 
                 // 10-second build-phase grace: players are in the map and can place towers, but cannot
                 // send mobs, and the wave/Armageddon clocks don't start ticking until it ends. We leave
@@ -783,6 +784,35 @@ public class GameManager {
 
     // --- Teams ---
 
+    /** Keeps the land along the mobs' paths loaded. Otherwise mobs far from every player freeze and are lost. The tickets end with the world. */
+    private void keepPathsLoaded(Match match) {
+        for (String arena : new String[]{"1", "2"}) {
+            var graph = plugin.getWaypointConfigManager().getWaypointGraph(match, arena);
+            for (var waypoint : graph.values()) {
+                Location from = waypoint.getLocation();
+                if (from == null) continue;
+                keepLoaded(match, from);
+                for (String next : waypoint.getNextIds()) {
+                    Location to = graph.containsKey(next) ? graph.get(next).getLocation() : null;
+                    if (to == null) continue;
+                    // One step per chunk, so the stretch between two waypoints is covered as well.
+                    int steps = (int) Math.ceil(from.distance(to) / 16);
+                    for (int i = 1; i < steps; i++) {
+                        keepLoaded(match, from.clone().add(to.clone().subtract(from).toVector().multiply((double) i / steps)));
+                    }
+                }
+            }
+        }
+    }
+
+    private void keepLoaded(Match match, Location at) {
+        for (int x = -1; x <= 1; x++) {
+            for (int z = -1; z <= 1; z++) {
+                match.getWorld().addPluginChunkTicket((at.getBlockX() >> 4) + x, (at.getBlockZ() >> 4) + z, plugin);
+            }
+        }
+    }
+
     /** The player if they are online and still in this match. Someone who left it early is not. */
     private Player playerIn(Match match, UUID id) {
         return playerToMatch.get(id) == match ? Bukkit.getPlayer(id) : null;
@@ -1014,6 +1044,8 @@ public class GameManager {
 
             // Drive Armageddon timing/effects for every live match (independent of the global HUD state).
             for (Match m : new java.util.ArrayList<>(activeMatches.values())) {
+                refreshSpells(m);
+                sendPityMobs(m);
                 tickArmageddon(m);
             }
 
@@ -1947,13 +1979,6 @@ public class GameManager {
 
     // --- Active Spells and Matchmaking Systems ---
 
-    public boolean isSpellActive(Match match, String arena, String spellType) {
-        java.util.Map<String, Long> spells = match.getActiveSpells().get(arena);
-        if (spells == null) return false;
-        Long end = spells.get(spellType.toUpperCase());
-        return end != null && GameClock.now() < end;
-    }
-
     public boolean isSpellActive(String arena, String spellType) {
         java.util.Map<String, Long> spells = activeSpells.get(arena);
         if (spells == null) return false;
@@ -1983,8 +2008,10 @@ public class GameManager {
         updateBossBar();
         updateCastleHologram(match, arena);
 
-        for (Player player : Bukkit.getOnlinePlayers()) {
-            if (arena.equals(getPlayerArena(player.getUniqueId()))) {
+        for (UUID id : match.getPlayers()) {
+            Player player = playerIn(match, id);
+            if (player == null) continue; // back in the lobby
+            if (arena.equals(match.getPlayerArenas().get(id))) {
                 player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 1.0f, 0.5f);
             }
             String teamName = "1".equals(arena) ? "Blue Team" : "Red Team";
@@ -2024,9 +2051,12 @@ public class GameManager {
             return;
         }
 
-        if (!isArmageddonAutomatic()) return;
-
         long elapsed = (GameClock.now() - match.getStartTick()) / GameClock.TICKS_PER_SECOND;
+        if (!isArmageddonAutomatic()) {
+            askForArmageddonVotes(match, elapsed);
+            return;
+        }
+
         long remaining = armageddonMinutes() * 60L - elapsed;
 
         if (remaining <= 0) {
@@ -2068,8 +2098,39 @@ public class GameManager {
         return true;
     }
 
+    /** From {@code armageddon-minutes} on, opens the vote for everyone who hasn't voted yet, and again every few minutes. */
+    private void askForArmageddonVotes(Match match, long elapsedSeconds) {
+        int repeat = Math.max(1, plugin.getConfig().getInt("game.armageddon-vote-repeat-minutes")) * 60;
+        if (elapsedSeconds < armageddonMinutes() * 60L + (long) repeat * match.getArmageddonVotesAsked()) return;
+        match.setArmageddonVotesAsked(match.getArmageddonVotesAsked() + 1);
+        for (UUID id : match.getPlayers()) {
+            Player p = playerIn(match, id);
+            if (p == null || match.getArmageddonVotes().contains(id)) continue;
+            p.sendMessage(ChatColor.DARK_RED + "" + ChatColor.BOLD + "[Armageddon] " + ChatColor.YELLOW + "The match has lasted "
+                    + elapsedSeconds / 60 + " minutes. Do you want to start Armageddon? " + ChatColor.GRAY + "(or type " + ChatColor.GREEN + "/td vote" + ChatColor.GRAY + ")");
+            p.playSound(p.getLocation(), Sound.BLOCK_NOTE_BLOCK_BELL, 1.0f, 0.5f);
+            com.pauljang.towerDefense.ui.TDMenuHolder holder =
+                    new com.pauljang.towerDefense.ui.TDMenuHolder(com.pauljang.towerDefense.ui.TDMenuHolder.MenuType.ARMAGEDDON_VOTE);
+            org.bukkit.inventory.Inventory gui = Bukkit.createInventory(holder, 27, ChatColor.DARK_RED + "Start Armageddon?");
+            holder.setInventory(gui);
+            for (int i = 0; i < 27; i++) gui.setItem(i, createGUIItem(Material.GRAY_STAINED_GLASS_PANE, " "));
+            gui.setItem(11, createCustomGUIItem(Material.LIME_CONCRETE, ChatColor.GREEN + "" + ChatColor.BOLD + "Yes, start Armageddon", java.util.List.of(
+                    ChatColor.GRAY + "Castles above 25% health drop to 25%, a Wither",
+                    ChatColor.GRAY + "disables towers and sent mobs get stronger.",
+                    ChatColor.GRAY + "It begins when more than half of the players want it.")));
+            gui.setItem(15, createGUIItem(Material.RED_CONCRETE, ChatColor.RED + "" + ChatColor.BOLD + "No, keep playing"));
+            p.openInventory(gui);
+        }
+    }
+
     /** Adds a player's vote to start Armageddon now, or takes it back. */
     public void toggleArmageddonVote(Player player) {
+        Match match = playerToMatch.get(player.getUniqueId());
+        setArmageddonVote(player, match == null || !match.getArmageddonVotes().contains(player.getUniqueId()));
+    }
+
+    /** Records whether a player wants Armageddon to start now. */
+    public void setArmageddonVote(Player player, boolean added) {
         UUID id = player.getUniqueId();
         Match match = playerToMatch.get(id);
         String problem = null;
@@ -2081,14 +2142,14 @@ public class GameManager {
             player.sendMessage(ChatColor.RED + problem);
             return;
         }
-        boolean added = match.getArmageddonVotes().add(id);
-        if (!added) match.getArmageddonVotes().remove(id);
+        boolean before = added ? !match.getArmageddonVotes().add(id) : match.getArmageddonVotes().remove(id);
+        if (added && before) return; // voted already
         match.logEvent("armageddon_vote", "player", id.toString(), "wants", added);
         for (UUID other : match.getPlayers()) {
             Player p = playerIn(match, other);
             if (p == null) continue;
             p.sendMessage(ChatColor.DARK_RED + "" + ChatColor.BOLD + "[Armageddon] " + ChatColor.YELLOW + player.getName()
-                    + (added ? " wants to start Armageddon now! " : " took back their vote. ")
+                    + (added ? " wants to start Armageddon now! " : before ? " took back their vote. " : " wants to keep playing. ")
                     + ChatColor.GRAY + "(" + match.getArmageddonVotes().size() + "/" + armageddonVotesNeeded(match) + " votes)");
             if (added && !match.getArmageddonVotes().contains(other)) {
                 p.sendMessage(ChatColor.GRAY + "Type " + ChatColor.GREEN + "/td vote" + ChatColor.GRAY + " if you agree.");
@@ -2166,7 +2227,7 @@ public class GameManager {
             for (String arena : teamArenas) {
                 org.bukkit.entity.Mob spawned = plugin.getMobManager().spawnMob(
                         match, arena, org.bukkit.entity.EntityType.WITHER,
-                        0.2, 500.0, 0.0, true, true, 0, 0, witherPreset);
+                        0.7, 500.0, 0.0, true, true, 0, 0, witherPreset); // 0.7 blocks per second at first
                 if (!(spawned instanceof org.bukkit.entity.Wither wither)) continue;
                 wither.setInvulnerable(true);
                 wither.setInvulnerabilityTicks(0);
@@ -2206,6 +2267,9 @@ public class GameManager {
             }
             if (plugin.getConfig().getDouble("game.armageddon-skull-doubling-minutes", 0) > 0) {
                 p.sendMessage(ChatColor.GRAY + " • Withers disable nearby towers " + ChatColor.RED + "faster and faster" + ChatColor.GRAY + ".");
+            }
+            if (plugin.getConfig().getDouble("game.armageddon-wither-speedup-percent") > 0) {
+                p.sendMessage(ChatColor.GRAY + " • Withers walk " + ChatColor.RED + "a little faster every minute" + ChatColor.GRAY + ".");
             }
             p.sendMessage(ChatColor.GRAY + " • Night has fallen over the battlefield.");
             p.sendMessage(ChatColor.DARK_RED + "" + ChatColor.BOLD + "===================================");
@@ -2332,8 +2396,17 @@ public class GameManager {
         // Withers from Armageddon mode (if it reached that phase) must stop firing and disappear now.
         clearArmageddonWithers(match);
 
-        // Stop spawning so the world goes quiet during the post-game screen, but keep it loaded.
+        // Everything stops, so the world is quiet during the post-game screen. Only the towers stay standing.
+        match.setCurrentState(GameState.ENDED);
         plugin.getWaveManager().stopWaves(match);
+        plugin.getMobManager().cleanup(match);
+        plugin.getTowerManager().silence(match);
+        for (UUID id : match.getPlayers()) plugin.getMobManager().clearQueue(id);
+        // Towers, spells and income run on the state of the whole server.
+        if (activeMatches.values().stream().allMatch(m -> m.getCurrentState() == GameState.ENDED)) {
+            cleanupSpells();
+            currentState = GameState.ENDED;
+        }
 
         // Build the team rosters for the chat summary.
         java.util.List<String> blueNames = new java.util.ArrayList<>();
@@ -2645,9 +2718,55 @@ public class GameManager {
         };
     }
 
-    /** How often a player can cast each spell in one match; 0 means no limit. */
+    /** How often a player can cast each spell until the next refresh; 0 means no limit. */
     private int getSpellLimit() {
-        return plugin.getConfig().getInt("spells.uses-per-match");
+        return plugin.getConfig().getInt("spells.uses-per-refresh");
+    }
+
+    /** Ticks between two refreshes; 0 if spells never come back. */
+    private long getSpellRefreshTicks() {
+        return GameClock.seconds(plugin.getConfig().getInt("spells.refresh-minutes") * 60);
+    }
+
+    /** Gives everyone in the match all their spells back every few minutes, counted from the end of the build phase. */
+    private void refreshSpells(Match match) {
+        if (match.getCurrentState() != GameState.ACTIVE || match.getStartTick() <= 0 || getSpellRefreshTicks() <= 0) return;
+        long refreshes = (GameClock.now() - match.getStartTick()) / getSpellRefreshTicks();
+        if (refreshes == match.getSpellRefreshes()) return;
+        match.setSpellRefreshes(refreshes);
+        for (UUID id : match.getSpellsCast().keySet()) {
+            Player p = playerIn(match, id);
+            if (p != null) p.sendMessage(ChatColor.LIGHT_PURPLE + "Your spells are refreshed: you can cast each one " + getSpellLimit() + " times again!");
+        }
+        match.getSpellsCast().clear();
+    }
+
+    /** How long until the player's spells come back, such as "3m 20s", or "the next match". */
+    public String getSpellRefreshTime(UUID uuid) {
+        Match match = playerToMatch.get(uuid);
+        long every = getSpellRefreshTicks();
+        if (match == null || every <= 0) return "the next match";
+        long seconds = GameClock.toSecondsCeil(match.getStartTick() <= 0 ? every : every - (GameClock.now() - match.getStartTick()) % every);
+        return seconds / 60 + "m " + seconds % 60 + "s";
+    }
+
+    /** Sends some zombies to every team that hasn't been sent any mobs for a while, so that it can still earn gold. */
+    private void sendPityMobs(Match match) {
+        if (match.getCurrentState() != GameState.ACTIVE || match.getStartTick() <= 0 || match.getMapData().isSinglePlayer()) return;
+        int wait = plugin.getConfig().getInt("pity-mobs.after-seconds"), count = plugin.getConfig().getInt("pity-mobs.count");
+        if (wait <= 0 || count <= 0) return;
+        long minutes = getMatchElapsedSeconds(match) / 60;
+        for (String arena : new java.util.HashSet<>(match.getPlayerArenas().values())) {
+            if (GameClock.now() - match.getLastMobsTick().getOrDefault(arena, match.getStartTick()) < GameClock.seconds(wait)) continue;
+            match.getLastMobsTick().put(arena, GameClock.now());
+            int gold = plugin.getConfig().getInt("pity-mobs.gold") + (int) minutes * plugin.getConfig().getInt("pity-mobs.gold-per-minute");
+            plugin.getMobManager().sendPityMobs(match, arena, (int) Math.min(5, 1 + minutes / 5), count, gold);
+            match.logEvent("pity_mobs", "arena", arena, "count", count, "gold", gold);
+            for (Player p : getTeam(match, arena)) {
+                p.sendMessage(ChatColor.GRAY + "No mobs were sent to you for a while, so " + count + " zombies are coming. Killing them earns "
+                        + ChatColor.GOLD + gold + " Gold" + ChatColor.GRAY + " in total.");
+            }
+        }
     }
 
     /** How often the player can still cast this spell in their match. */
@@ -3289,7 +3408,7 @@ public class GameManager {
         double hasteMult = plugin.getConfig().getDouble("spells.haste-rush.speed-multiplier", 1.6);
         int hastePct = (int) Math.round((hasteMult - 1.0) * 100.0);
         java.util.List<String> hasteLore = new java.util.ArrayList<>();
-        hasteLore.add(ChatColor.GRAY + "Grants Speed I (+" + hastePct + "% speed) to all mobs");
+        hasteLore.add(ChatColor.GRAY + "Makes all mobs " + hastePct + "% faster that are");
         hasteLore.add(ChatColor.GRAY + "currently traversing the opponent's track.");
         hasteLore.add(ChatColor.GRAY + "Duration: " + hasteDur + " seconds");
         hasteLore.add(ChatColor.GOLD + "Cost: " + ChatColor.YELLOW + hasteCost + " Gold");
@@ -3311,15 +3430,16 @@ public class GameManager {
         int shieldCost = plugin.getConfig().getInt("spells.slow-shield.cost", 150) * getNextSpellMultiplier(uuid, "SLOW_SHIELD");
         int shieldDur = plugin.getConfig().getInt("spells.slow-shield.duration", 5);
         java.util.List<String> shieldLore = new java.util.ArrayList<>();
-        shieldLore.add(ChatColor.GRAY + "Grants slow immunity to any mobs spawned");
-        shieldLore.add(ChatColor.GRAY + "on the opponent's track during the spell.");
+        shieldLore.add(ChatColor.GRAY + "Mobs spawned on the opponent's track during the");
+        shieldLore.add(ChatColor.GRAY + "spell can't be slowed, frozen or teleported by");
+        shieldLore.add(ChatColor.GRAY + "Prismarine, Ice and Chorus Towers or Freeze.");
         shieldLore.add(ChatColor.GRAY + "Duration: " + shieldDur + " seconds");
         shieldLore.add(ChatColor.GOLD + "Cost: " + ChatColor.YELLOW + shieldCost + " Gold");
         shieldLore.add("");
         shieldLore.add(ChatColor.RED + "Click to cast on OPPONENT'S track!");
         gui.setItem(23, createCustomGUIItem(Material.LAPIS_BLOCK, ChatColor.BLUE + "" + ChatColor.BOLD + "Sabotage: Slow Shield", shieldLore));
 
-        // Every spell button shows how many casts are left this match.
+        // Every spell button shows how many casts are left.
         for (int slot = 12; slot <= 23 && getSpellLimit() > 0; slot++) {
             String spell = spellInSlot(slot);
             if (spell == null) continue;
@@ -3327,7 +3447,8 @@ public class GameManager {
             org.bukkit.inventory.meta.ItemMeta meta = button.getItemMeta();
             java.util.List<String> lore = new java.util.ArrayList<>(meta.getLore());
             int left = Math.min(getSpellLimit(), getSpellUsesLeft(uuid, spell));
-            lore.add((left > 0 ? ChatColor.GREEN : ChatColor.RED) + "Uses left this match: " + left + "/" + getSpellLimit());
+            lore.add((left > 0 ? ChatColor.GREEN : ChatColor.RED) + "Uses left: " + left + "/" + getSpellLimit());
+            if (getSpellRefreshTicks() > 0) lore.add(ChatColor.GRAY + "All uses come back in " + getSpellRefreshTime(uuid) + ".");
             meta.setLore(lore);
             button.setItemMeta(meta);
             gui.setItem(slot, button);

@@ -28,7 +28,6 @@ public class Match {
     
     // Instance-specific game stats
     private final Map<String, Integer> arenaHealth = new HashMap<>();
-    private final Map<String, Map<String, Long>> activeSpells = new HashMap<>();
     private final Map<String, ArmorStand> castleHolograms = new HashMap<>();
     private BossBar castleBossBar;
     private MatchLog log; // null until the match goes live, or when match logging is off
@@ -41,6 +40,8 @@ public class Match {
     private long startTick = 0L;
     private long endTick = 0L;
     private final Map<UUID, Map<String, Integer>> spellsCast = new HashMap<>();
+    private long spellRefreshes;
+    private final Map<String, Long> lastMobsTick = new HashMap<>();
     private final Map<UUID, Integer> mobsSpawned = new HashMap<>();
     private final Map<UUID, Integer> mobsKilled = new HashMap<>();
     private final Map<UUID, Double> damageDealt = new HashMap<>();
@@ -56,6 +57,7 @@ public class Match {
     private final java.util.Set<UUID> armageddonVotes = new java.util.HashSet<>();
     private long armageddonStartTick;
     private long armageddonLastWarn = Long.MAX_VALUE;
+    private int armageddonVotesAsked; // how often the players were asked to vote for it
     // Build-phase grace window: players are in the map and may place towers, but cannot spawn mobs and
     // the wave/Armageddon clocks haven't started yet. Holds the tick it ends on: 10s after the match goes live.
     private long graceUntil = 0L;
@@ -95,7 +97,11 @@ public class Match {
     public Map<String, Integer> getArenaHealth() { return arenaHealth; }
     /** How often each player has cast each spell. */
     public Map<UUID, Map<String, Integer>> getSpellsCast() { return spellsCast; }
-    public Map<String, Map<String, Long>> getActiveSpells() { return activeSpells; }
+    /** Counts the refreshes so far; every spell can be cast a few times between two of them. */
+    public long getSpellRefreshes() { return spellRefreshes; }
+    public void setSpellRefreshes(long refreshes) { this.spellRefreshes = refreshes; }
+    /** When mobs were last sent down each lane, by the other team or as pity mobs. */
+    public Map<String, Long> getLastMobsTick() { return lastMobsTick; }
     public List<TDMob> getActiveMobs() { return activeMobs; }
     public Map<String, Tower> getPlacedTowers() { return placedTowers; }
     public Map<String, ArmorStand> getCastleHolograms() { return castleHolograms; }
@@ -125,6 +131,8 @@ public class Match {
 
     /** Players who want Armageddon to start now. */
     public java.util.Set<UUID> getArmageddonVotes() { return armageddonVotes; }
+    public int getArmageddonVotesAsked() { return armageddonVotesAsked; }
+    public void setArmageddonVotesAsked(int times) { this.armageddonVotesAsked = times; }
     public boolean isArmageddonActive() { return armageddonActive; }
     public void setArmageddonActive(boolean armageddonActive) {
         this.armageddonActive = armageddonActive;

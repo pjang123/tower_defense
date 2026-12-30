@@ -359,7 +359,10 @@ public class WandListener implements Listener {
                 player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
                 return;
             }
-            if (plugin.getTowerManager().hasTower(plotId)) {
+            if (plugin.getTowerManager().hasTower(plotId) && player.isSneaking()) {
+                // The game reports a click for each hand; only one may pay.
+                if (event.getHand() == org.bukkit.inventory.EquipmentSlot.HAND) plugin.getTowerManager().shiftClickTower(player, plotId);
+            } else if (plugin.getTowerManager().hasTower(plotId)) {
                 plugin.getTowerManager().openManageTowerGUI(player, plotId);
             } else {
                 plugin.getTowerManager().openBuyTowerGUI(player, plotId);

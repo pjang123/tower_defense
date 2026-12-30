@@ -206,7 +206,8 @@ class ScriptedPlayer:
         self.attack_gold = 0.0  # the part of our gold set aside for attacking
         self.last_gold = 0
         self.last_spell = -999
-        self.spells = Counter()  # how often it cast each spell; the menu allows 3 of each per match
+        self.spells = Counter()  # how often it cast each spell; the menu allows 3 of each every 10 minutes
+        self.spell_period = 0
         self.last_move = -999
         self.danger = 0
         self.rejected = Counter()  # moves the game refused, to spot mistakes in the bots
@@ -387,9 +388,16 @@ class ScriptedPlayer:
 
     # --- Spells ---
 
+    def refresh_spells(self, view):
+        """The menu says when all uses come back: every 10 minutes of the match."""
+        if view["seconds"] // 600 != self.spell_period:
+            self.spell_period = view["seconds"] // 600
+            self.spells.clear()
+
     def cast(self, view, danger, actions):
         """A defensive spell when mobs get close and there is gold left after building, at most every 20 seconds."""
         spare = self.gold - self.attack_gold
+        self.refresh_spells(view)
         ready = [s for s in (("freeze", 200), ("damage_storm", 300), ("overcharge", 250)) if self.spells[s[0]] < 3]
         if ready and danger > self.plan["spell_danger"] and spare > self.plan["spell_spare"] and view["seconds"] - self.last_spell >= 20:
             self.last_spell = view["seconds"]
@@ -567,6 +575,7 @@ class ScriptedPlayer:
             self.counters[f"sent {mob} {tier}"] += count
         actions.append({"do": "queue", "mob": mob, "tier": tier, "count": count})
         actions.append({"do": "send"})
+        self.refresh_spells(view)
         ready = [s for s in ("haste_rush", "tower_emp", "slow_shield") if self.spells[s] < 3]
         if ready and count * cost >= 1500 and self.gold - self.attack_gold > 600:
             spell = self.rng.choice(ready)

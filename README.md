@@ -81,6 +81,9 @@ Each arena has **plots** beside the path, marked out on the map.
   - **Choose a path:** some towers branch into two or three specialisations. Picking one locks it in.
   - **Targeting mode:** cycle between **First**, **Last**, **Strong**, **Weak** and **Close** to choose which mob it shoots. Towers that hit everything in range don't have this button.
   - **Destroy** it for a refund of half the gold you spent on it.
+- **Shift+right-click a tower** to upgrade it right away without opening the menu. A tower disabled by a Wither gets repaired instead. If the tower has to choose a path first, the menu opens.
+
+If you stand where a tower is built, you are moved on top of it.
 
 You can only build on your own plots.
 
@@ -94,10 +97,10 @@ Costs are the price to build. Every tower can be upgraded after that.
 |---|---|---|---|
 | **Archer** | 100 | 3 | Long range, steady single-target arrows at the first mob in range. |
 | **Prismarine** | 125 | 3 | Slows every mob in its radius. |
-| **Chorus** | 135 | 3 | Teleports the leading mob backwards along the path. Level 2 moves 3 mobs at once, level 3 moves 5. |
+| **Chorus** | 135 | 3 | Teleports the leading mobs backwards along the path: 2, 3 and 6 at once at levels 1 to 3. Slow to recharge, and Redstone Towers don't speed it up. |
 | **Poison** | 150 | 3 | Poisons every mob in its radius (damage over time). |
 | **Fire** | 175 | 3 | Sets every mob in its radius on fire (damage over time). |
-| **Redstone** | 200 | 3 | Doesn't attack. Nearby towers fire 30% faster. |
+| **Redstone** | 200 | 3 | Doesn't attack. Nearby towers fire 30% faster, except Chorus Towers. |
 | **Ice** | 250 | 3 | Freezes mobs solid, stopping them completely for a moment. The cold spreads around the first mob: 4, 8 and 12 blocks at levels 1 to 3. |
 
 ### Advanced towers
@@ -117,7 +120,7 @@ Costs are the price to build. Every tower can be upgraded after that.
 
 - **High Roller:** big payouts per barrel (210, then 280, then 345 gold), but the barrels disappear faster each level (15 s, 10 s, 5 s). Barrels flash in their last 3 seconds. Rewards paying attention.
 - **Syndicate:** the tower collects its own barrels for you after about 2 seconds, for slightly less gold (190, 240, 330). No clicking needed.
-- **Gambling:** every barrel is a gamble. Most of the time it's gold, usually around 300, 400 or 500 depending on the level, sometimes much less or more. On average that is a bit less than the other two paths earn, but one prize in 10,000 is the 1,000,000 gold jackpot. Just as rarely, a barrel switches off all of your team's towers for 30 seconds. Sometimes it's an event instead: a damage boost for your towers, or a setback like weakness, slower towers, or a wave of mobs sent down your own path.
+- **Gambling:** every barrel is a gamble. Most of the time it's gold, usually around 300, 400 or 500 depending on the level, sometimes much less or more. On average that is a bit less than the other two paths earn, but one prize in 10,000 is the 1,000,000 gold jackpot. Just as rarely, a barrel sells all of your own towers for the usual refund; your teammates keep theirs. Sometimes it's an event instead: a damage boost for your towers, or a setback like weakness, slower towers, or a wave of cheap mobs sent down your own path. Every upgrade makes the barrels come faster and the setbacks rarer.
 
 ## Mobs
 
@@ -128,12 +131,12 @@ There are 18 kinds of mob, each with 5 tiers. Higher tiers have more health, hit
 | Zombie, Skeleton, Silverfish, Zombie Pigman | None: the bread and butter of every wave |
 | Spider | Invisible at high tiers |
 | Creeper | Regenerates health. At tier 5 it spawns charged, and its death blast knocks out nearby towers |
-| Blaze | Flies |
-| Witch | Heals the mobs around it |
+| Blaze | Flies; immune to fire |
+| Witch | Heals the mobs around it, except other Witches, every 30 seconds: 5, 10, 20, 35 or 50 health at tiers 1 to 5 |
 | Slime | Splits into smaller slimes when it dies (more splits at higher tiers) |
 | Giant | Summons zombies and regenerates |
 | Warden | Siege commander: speeds up and armours every mob near it |
-| Ravager | A heavily armoured siege beast |
+| Ravager | A heavily armoured siege beast that can't be slowed or frozen |
 | Hoglin | Charges hard and shrugs off knockback; fire resistant at tier 5 |
 | Enderman | Teleports to dodge attacks |
 | Endermite | Comes in swarms |
@@ -152,13 +155,15 @@ In multiplayer, the mobs attacking you come from the other team, and yours go to
 1. Open the **Mob Spawner Menu** (the nether star in your hotbar, or `/td gui`).
 2. Pick a mob, then a tier. Each mob shows its cost, health, damage, speed, abilities and the EXP it pays out.
 3. Queue them up: left-click adds 1, shift+left-click adds 5. Right-click (or shift+right-click) takes them back out and refunds the gold.
-4. Hit **send** to spawn everything you queued on your opponent's path.
+4. Hit **send** to spawn everything you queued on your opponent's path, one mob a second. **Express Delivery** sends them all at the same moment for 10% extra.
 
 Sending mobs costs gold, but when the other team kills them, **you** earn the EXP. Higher mob tiers are locked at first; spend EXP to unlock them.
 
+A team that hasn't been sent any mobs for a minute gets 5 zombies, so it can still earn gold. They are worth more the longer the match lasts, and nobody gets EXP for them.
+
 ## Spells and sabotage
 
-Spells are in the **Player Upgrades Menu** (the emerald in your hotbar, or `/td upgrades`) and cost gold. You can cast each spell 3 times per match. Casting the same spell again within 10 seconds doubles its price each time.
+Spells are in the **Player Upgrades Menu** (the emerald in your hotbar, or `/td upgrades`) and cost gold. You can cast each spell 3 times, and all uses come back every 10 minutes. Casting the same spell again within 10 seconds doubles its price each time.
 
 The TNT in the bottom right corner of that menu sells all of your towers at once for half of what you paid. It asks for confirmation first. Withered towers have to be repaired before they can be sold.
 
@@ -176,7 +181,7 @@ The TNT in the bottom right corner of that menu sells all of your towers at once
 |---|---|---|
 | Haste Rush | 200 | Their mobs move 20% faster for 6 s |
 | Tower EMP | 250 | Knocks out one of their towers at random for 6 s |
-| Slow Shield | 150 | Mobs spawned on their path for the next 5 s can't be slowed |
+| Slow Shield | 150 | Mobs spawned on their path for the next 5 s can't be slowed, frozen or teleported by Chorus Towers |
 
 ## Player upgrades
 
@@ -195,11 +200,11 @@ When a multiplayer match drags on, the players can vote to start **Armageddon**.
 - Night falls.
 - Castles above 25% health drop to 25%. Weaker castles keep the health they have.
 - Mobs you send get +25% health and speed.
-- A Wither boss appears on each team's path. It can't be killed, and it fires skulls that disable towers within 15 blocks of it until you pay to repair them (a repaired tower is safe from the Wither for 3 minutes; its menu shows the time left), faster and faster as Armageddon goes on.
+- A Wither boss appears on each team's path. It can't be killed, and it fires skulls that disable towers within 15 blocks of it until you pay to repair them (a repaired tower is safe from the Wither for 3 minutes; its menu shows the time left), faster and faster as Armageddon goes on. It also walks a little faster every minute.
 
-**Voting for it:** use `/td vote` or the skull in the Player Upgrades Menu. It takes more than half of the players, with at least one from each team: both players in a 1v1, three of the four in a 2v2. Voting again takes your vote back.
+**Voting for it:** after 30 minutes everyone is asked, and players who haven't agreed are asked again every 10 minutes. To vote earlier, use `/td vote` or the skull in the Player Upgrades Menu. It takes more than half of the players, with at least one from each team: both players in a 1v1, three of the four in a 2v2. Voting again takes your vote back.
 
-Armageddon doesn't start by itself unless `armageddon-automatic` is `true` in `config.yml`. Then it begins after 25 minutes, with a countdown for the last 5.
+Armageddon doesn't start without enough votes unless `armageddon-automatic` is `true` in `config.yml`. Then it begins by itself after 30 minutes, with a countdown for the last 5.
 
 From there, it's a race to see whose castle falls first. Single player has no Armageddon.
 

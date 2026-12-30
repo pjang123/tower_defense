@@ -702,7 +702,7 @@ public class MobListener implements Listener {
                 player.playSound(player.getLocation(), org.bukkit.Sound.BLOCK_CHEST_CLOSE, 0.8f, 0.8f);
                 player.sendMessage(org.bukkit.ChatColor.RED + "Queue cleared. Refunded " + totalRefund + " Gold.");
                 plugin.getMobManager().openMobSpawnerGUI(player);
-            } else if (slot == 49) { // Send Wave
+            } else if (slot == 49 || slot == 50) { // Send Wave, or all at once with express delivery
                 com.pauljang.towerDefense.core.Match m = plugin.getGameManager().getPlayerMatch(player.getUniqueId());
                 if (m != null && m.isInGracePeriod()) {
                     long secs = Math.max(1, GameClock.toSecondsCeil(m.getGraceUntil() - GameClock.now()));
@@ -710,7 +710,19 @@ public class MobListener implements Listener {
                     player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
                     return;
                 }
-                plugin.getMobManager().sendQueue(player.getUniqueId());
+                if (slot == 50) {
+                    int cost = plugin.getMobManager().getExpressCost(player.getUniqueId());
+                    if (cost == 0) {
+                        player.sendMessage(org.bukkit.ChatColor.RED + "Your queue is empty!");
+                        return;
+                    }
+                    if (!plugin.getGameManager().removeGold(player.getUniqueId(), cost)) {
+                        player.sendMessage(org.bukkit.ChatColor.RED + "Not enough Gold! Express delivery costs " + cost + " Gold.");
+                        player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
+                        return;
+                    }
+                }
+                plugin.getMobManager().sendQueue(player.getUniqueId(), slot == 50);
                 player.closeInventory();
                 player.sendMessage(org.bukkit.ChatColor.GREEN + "Sending the mob wave!");
             } else if (slot == 51) { // Open upgrades screen
@@ -925,11 +937,7 @@ public class MobListener implements Listener {
             if (plugin.getGameManager().removeGold(player.getUniqueId(), cost)) {
                 plugin.getTowerManager().clearPendingPathChoice(player.getUniqueId());
                 tower.setPathId(path);
-                tower.incrementLevel();
-                logTowerUpgrade(player, tower, cost);
-                respawnBeesOnUpgrade(tower);
-                plugin.getTowerManager().buildTowerStructure(tower);
-                plugin.getTowerManager().updateHologram(tower);
+                plugin.getTowerManager().finishUpgrade(player, tower, cost);
                 player.sendMessage(org.bukkit.ChatColor.GREEN + "Upgraded " + type.getDisplayName()
                         + org.bukkit.ChatColor.GREEN + " onto the " + path.replace('_', ' ')
                         + " path (Level " + tower.getLevel() + ")!");
@@ -957,33 +965,7 @@ public class MobListener implements Listener {
             // Withered (Wither-disabled) towers show the re-enable menu: slot 11 pays Gold, slot 15 pays
             // TD XP, to bring the tower back online for the rest of the match.
             if (tower.isArmageddonDisabled()) {
-                int goldCost = plugin.getTowerManager().getReenableGoldCost(tower);
-                int xpCost = plugin.getTowerManager().getReenableXpCost(tower);
-                if (slot == 11) {
-                    if (plugin.getGameManager().removeGold(player.getUniqueId(), goldCost)) {
-                        plugin.getTowerManager().reenableTower(tower);
-                        plugin.getGameManager().logPlayerAction(player.getUniqueId(), "tower_reenable",
-                                "plot", plotId, "gold_cost", goldCost);
-                        player.closeInventory();
-                        player.sendMessage(org.bukkit.ChatColor.GREEN + "Tower re-enabled for " + goldCost + " Gold!" + plugin.getTowerManager().describeWitherProtection(tower));
-                        player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
-                    } else {
-                        player.sendMessage(org.bukkit.ChatColor.RED + "Not enough Gold! Requires " + goldCost + " Gold.");
-                        player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
-                    }
-                } else if (slot == 15) {
-                    if (plugin.getGameManager().removeExp(player.getUniqueId(), xpCost)) {
-                        plugin.getTowerManager().reenableTower(tower);
-                        plugin.getGameManager().logPlayerAction(player.getUniqueId(), "tower_reenable",
-                                "plot", plotId, "xp_cost", xpCost);
-                        player.closeInventory();
-                        player.sendMessage(org.bukkit.ChatColor.GREEN + "Tower re-enabled for " + xpCost + " TD XP!" + plugin.getTowerManager().describeWitherProtection(tower));
-                        player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
-                    } else {
-                        player.sendMessage(org.bukkit.ChatColor.RED + "Not enough TD XP! Requires " + xpCost + " XP.");
-                        player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
-                    }
-                }
+                if (slot == 11 || slot == 15) plugin.getTowerManager().repairTower(player, tower, slot == 15);
                 return;
             }
 
@@ -1008,36 +990,8 @@ public class MobListener implements Listener {
                     }
                 }
                 case 22 -> { // Upgrade Tower
-                    // Branching towers at base Level 1 pick a path (Gatling/Scatter, etc.) first.
-                    if (com.pauljang.towerDefense.towers.TowerManager.isBranchingType(tower.getType())
-                            && tower.getLevel() == 1 && !tower.hasPath()) {
-                        player.closeInventory();
-                        plugin.getTowerManager().openPathPickerGUI(player, plotId, tower.getType());
-                        return;
-                    }
-                    int cost = tower.getUpgradeCost();
-                    if (cost == -1) {
-                        player.sendMessage(org.bukkit.ChatColor.RED + "Tower is already at the maximum level!");
-                        player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
-                        return;
-                    }
-                    if (plugin.getGameManager().removeGold(player.getUniqueId(), cost)) {
-                        tower.incrementLevel();
-                        logTowerUpgrade(player, tower, cost);
-                        respawnBeesOnUpgrade(tower);
-                        plugin.getTowerManager().buildTowerStructure(tower);
-                        plugin.getTowerManager().updateHologram(tower);
-                        if (tower.getType() == com.pauljang.towerDefense.towers.TowerType.REDSTONE) {
-                            String arena = plugin.getPlotConfigManager().getPlotArena(tower.getPlotId());
-                            plugin.getTowerManager().updateAllTowerHologramsInArena(arena);
-                        }
-                        player.sendMessage(org.bukkit.ChatColor.GREEN + "Upgraded Tower to Level " + tower.getLevel() + "!");
-                        player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
-                        // Refresh GUI
-                        plugin.getTowerManager().openManageTowerGUI(player, plotId);
-                    } else {
-                        player.sendMessage(org.bukkit.ChatColor.RED + "Not enough Gold! Requires " + cost + " Gold.");
-                        player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
+                    if (plugin.getTowerManager().upgradeTower(player, tower)) {
+                        plugin.getTowerManager().openManageTowerGUI(player, plotId); // show the new numbers
                     }
                 }
                 case 31 -> { // Cycle Targeting Mode
@@ -1076,6 +1030,13 @@ public class MobListener implements Listener {
                     player.playSound(player.getLocation(), org.bukkit.Sound.BLOCK_ANVIL_BREAK, 0.8f, 1.0f);
                 }
             }
+        } else if (menuType == MenuType.ARMAGEDDON_VOTE) {
+            event.setCancelled(true);
+            if (!(event.getWhoClicked() instanceof org.bukkit.entity.Player player)) return;
+            int slot = event.getRawSlot();
+            if (slot != 11 && slot != 15) return;
+            player.closeInventory();
+            plugin.getGameManager().setArmageddonVote(player, slot == 11);
         } else if (menuType == MenuType.CONFIRM_SELL_ALL) {
             event.setCancelled(true);
             if (!(event.getWhoClicked() instanceof org.bukkit.entity.Player player)) return;
@@ -1100,7 +1061,7 @@ public class MobListener implements Listener {
             String spellClicked = com.pauljang.towerDefense.core.GameManager.spellInSlot(slot);
             boolean isSpellSlot = spellClicked != null;
             if (isSpellSlot && gm.getSpellUsesLeft(uuid, spellClicked) <= 0) {
-                player.sendMessage(org.bukkit.ChatColor.RED + "You have used up this spell for this match!");
+                player.sendMessage(org.bukkit.ChatColor.RED + "You have used up this spell! It comes back in " + gm.getSpellRefreshTime(uuid) + ".");
                 player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
                 return;
             }
@@ -1695,7 +1656,8 @@ public class MobListener implements Listener {
             if (event.getHand() != org.bukkit.inventory.EquipmentSlot.HAND) return; // ignore off-hand duplicate
             org.bukkit.entity.Player player = event.getPlayer();
             if (plugin.getPlotConfigManager().getPlotArena(tower.getPlotId()).equals(plugin.getGameManager().getPlayerArena(player.getUniqueId()))) {
-                plugin.getTowerManager().openManageTowerGUI(player, tower.getPlotId());
+                if (player.isSneaking()) plugin.getTowerManager().shiftClickTower(player, tower.getPlotId());
+                else plugin.getTowerManager().openManageTowerGUI(player, tower.getPlotId());
             }
             return;
         }
@@ -1872,14 +1834,6 @@ public class MobListener implements Listener {
 
     // When a Beehive is upgraded, clear its current swarm so the tower ticker instantly
     // resummons a fresh swarm at the new path's count/size.
-    private void respawnBeesOnUpgrade(com.pauljang.towerDefense.towers.Tower tower) {
-        if (tower.getType() != com.pauljang.towerDefense.towers.TowerType.BEEHIVE) return;
-        for (org.bukkit.entity.Bee bee : tower.getSpawnedBees()) {
-            if (bee != null && bee.isValid()) bee.remove();
-        }
-        tower.getSpawnedBees().clear();
-    }
-
     private boolean isLobbyCompass(org.bukkit.inventory.ItemStack item) {
         if (item == null || item.getType() != org.bukkit.Material.COMPASS || !item.hasItemMeta()) {
             return false;
@@ -1892,11 +1846,6 @@ public class MobListener implements Listener {
         return displayName.equals("Game Selector") || displayName.equals("Return to Lobby");
     }
 
-    private void logTowerUpgrade(org.bukkit.entity.Player player, com.pauljang.towerDefense.towers.Tower tower, int cost) {
-        plugin.getGameManager().logPlayerAction(player.getUniqueId(), "tower_upgrade",
-                "plot", tower.getPlotId(), "tower", tower.getType().name().toLowerCase(), "path", tower.getPathId(),
-                "level", tower.getLevel(), "gold_cost", cost);
-    }
 }
 
 

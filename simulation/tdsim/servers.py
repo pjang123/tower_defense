@@ -51,6 +51,7 @@ def build(server_dir, plugin_jar):
 def offline(data):
     """Matches run on this server instead of in Docker."""
     _replace(data / "config.yml", r"^(  armageddon-automatic:) false", r"\1 true")  # bots don't vote; without it, stuck matches never end
+    _replace(data / "config.yml", r"^(  armageddon-minutes:) .*", r"\1 25")  # as in all earlier bot matches, so results stay comparable
     _replace(data / "config.yml", r"^(orchestration:\n(?:\s*#.*\n)*  enabled:) true", r"\1 false")
 
 

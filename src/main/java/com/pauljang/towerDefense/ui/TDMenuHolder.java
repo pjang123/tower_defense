@@ -21,7 +21,8 @@ public class TDMenuHolder implements InventoryHolder {
         CHOOSE_PATH,
         MANAGE_TOWER,
         PLAYER_UPGRADES,
-        CONFIRM_SELL_ALL
+        CONFIRM_SELL_ALL,
+        ARMAGEDDON_VOTE
     }
 
     private final MenuType type;

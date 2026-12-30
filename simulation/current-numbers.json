@@ -6,12 +6,13 @@
  "late_income": 0.75,
  "skull_doubling": 4,
  "repair_percent": 50,
- "unlock_cost": 1.75,
+ "unlock_cost": 1.25,
  "income_cost": 3,
  "tower_price": {
   "happy_ghast": 1.05,
   "chorus": 0.9,
-  "dripstone": 0.75
+  "dripstone": 0.75,
+  "thunder@3": 0.5
  },
  "tower_power": {
   "happy_ghast": 0.95,
@@ -36,7 +37,10 @@
   "evoker": 0.85,
   "warden": 0.975,
   "giant": 1.5,
-  "ravager": 1.5
+  "ravager": 1.5,
+  "all@3": 0.95,
+  "all@4": 0.9,
+  "all@5": 0.85
  },
  "mob_power": {
   "spider": 0.66,
