@@ -996,11 +996,8 @@ public class TowerManager {
             // Mobs walk above the sunk stand's origin, so check slightly higher with a wider radius.
             Location trigger = mine.getLocation().clone().add(0, 1.5, 0);
             java.util.List<Mob> hit = getMobsInRadius(trigger, 2.0, arena);
-            // getMobsInRadius is cylindrical (Y-agnostic) so towers can reach hovering mobs, but a
-            // ground trap must not. Flying mobs hover ~5 blocks up, so drop anything well above the
-            // mine's plane; ground mobs (even short ones like silverfish) stay within the band.
-            // Breezes are the exception: they are only immune to projectiles.
-            hit.removeIf(m -> !isBreeze(m) && Math.abs(m.getLocation().getY() - trigger.getY()) > 3.0);
+            // getMobsInRadius ignores height, so leave out flying mobs and anything else well above the mine.
+            hit.removeIf(m -> plugin.getMobManager().isFlying(m) || Math.abs(m.getLocation().getY() - trigger.getY()) > 3.0);
             if (!hit.isEmpty()) {
                 trigger.getWorld().spawnParticle(org.bukkit.Particle.EXPLOSION_EMITTER, trigger, 1);
                 // Cap explosion sounds to one per tick per tower: a whole wave tripping mines in the
@@ -1572,7 +1569,7 @@ public class TowerManager {
                 // Spawn new vehicle first if there was one
                 org.bukkit.entity.Entity newVehicle = null;
                 if (vehicleType != null) {
-                    newVehicle = finalTeleportLoc.getWorld().spawnEntity(finalTeleportLoc, vehicleType);
+                    newVehicle = com.pauljang.towerDefense.entities.MobManager.spawnPlain(finalTeleportLoc, vehicleType);
                     // Configure vehicle - use scoreboard team for collision
                     if (newVehicle instanceof org.bukkit.entity.Mob vehicleMob) {
                         com.pauljang.towerDefense.entities.MobManager.stopThinking(vehicleMob);
@@ -1595,7 +1592,7 @@ public class TowerManager {
                 }
 
                 // Spawn new entity at target location
-                org.bukkit.entity.Mob newEntity = (org.bukkit.entity.Mob) finalTeleportLoc.getWorld().spawnEntity(
+                org.bukkit.entity.Mob newEntity = (org.bukkit.entity.Mob) com.pauljang.towerDefense.entities.MobManager.spawnPlain(
                     finalTeleportLoc, entityType);
 
                 // Mount the new entity on the new vehicle
@@ -3664,7 +3661,7 @@ public class TowerManager {
             case "gatling" -> "Shoots single targets extremely fast.";
             case "scatter" -> "Sprays arrows over a wide area.";
             case "bigger_bombs" -> "Throws bigger bombs that hit harder.";
-            case "landmines" -> "Places landmines on the path.";
+            case "landmines" -> "Places landmines that flying mobs don't set off.";
             case "queen_bee" -> "Sends out one huge bee that hits hard.";
             case "swarm" -> "Sends out many small, fast bees.";
             case "high_roller" -> "Barrels hold more gold but disappear sooner.";

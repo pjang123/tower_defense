@@ -34,8 +34,8 @@ public class MobListener implements Listener {
         org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason reason = event.getSpawnReason();
         String worldName = event.getEntity().getWorld().getName();
         
-        // Disable natural/unwanted mob spawning in game and lobby worlds
-        if (worldName.equals("game_world") || worldName.equals("lobby_world")) {
+        // Only mobs from this plugin may appear in the lobby and in matches, which each have a world of their own
+        if (worldName.equals("game_world") || worldName.equals("lobby_world") || plugin.getGameManager().getMatchIn(event.getEntity().getWorld()) != null) {
             if (reason != org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.CUSTOM) {
                 event.setCancelled(true);
                 return;

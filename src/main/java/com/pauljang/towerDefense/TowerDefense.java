@@ -29,7 +29,7 @@ public final class TowerDefense extends JavaPlugin {
     private MobManager mobManager;
     private TowerConfigManager towerConfigManager;
     private TowerManager towerManager;
-    private com.pauljang.towerDefense.bots.BeginnerBots bots;
+    private com.pauljang.towerDefense.bots.PracticeBot practiceBot;
 
     @Override
     public void onEnable() {
@@ -96,7 +96,7 @@ public final class TowerDefense extends JavaPlugin {
         this.mobManager = new MobManager(this);
         this.towerConfigManager = new TowerConfigManager(this);
         this.towerManager = new TowerManager(this);
-        this.bots = new com.pauljang.towerDefense.bots.BeginnerBots(this);
+        this.practiceBot = new com.pauljang.towerDefense.bots.PracticeBot(this);
 
         // Register commands
         getCommand("td").setExecutor(new TDCommand(this));
@@ -123,7 +123,7 @@ public final class TowerDefense extends JavaPlugin {
 
     @Override
     public void onDisable() {
-        if (this.bots != null) this.bots.removeAll();
+        if (this.practiceBot != null) this.practiceBot.remove();
         if (this.gameManager != null) {
             this.gameManager.closeMatchLogs();
             this.gameManager.stopMatchServerMetrics();
@@ -157,8 +157,8 @@ public final class TowerDefense extends JavaPlugin {
     public MapManager getMapManager() {
         return mapManager;
     }
-    public com.pauljang.towerDefense.bots.BeginnerBots getBots() {
-        return bots;
+    public com.pauljang.towerDefense.bots.PracticeBot getPracticeBot() {
+        return practiceBot;
     }
 
     public QueueManager getQueueManager() {

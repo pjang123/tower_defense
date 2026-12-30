@@ -84,8 +84,8 @@ Evoker,2,EVOKER,1530,2.0,588,1.0,58,None,None,None,Shielded
 Evoker,3,EVOKER,1776,2.5,828,1.0,62,None,None,None,Shielded
 Evoker,4,EVOKER,2066,3.0,1152,0.9,66,None,None,None,Shielded
 Evoker,5,EVOKER,2312,3.5,1620,0.9,70,None,None,None,Shielded
-Vex,1,VEX,540,1.0,30,2.5,42,None,None,None,"Flying, Splits when slowed/stunned/teleported"
-Vex,2,VEX,660,1.0,45,2.5,45,None,None,None,"Flying, Splits when slowed/stunned/teleported"
-Vex,3,VEX,741,1.5,65,2.5,48,None,None,None,"Flying, Splits when slowed/stunned/teleported"
-Vex,4,VEX,837,1.5,90,2.5,52,None,None,None,"Flying, Splits when slowed/stunned/teleported"
-Vex,5,VEX,944,2.0,125,2.5,56,None,None,None,"Flying, Splits when slowed/stunned/teleported"
+Vex,1,VEX,540,1.0,30,7.5,42,None,None,None,"Flying, Splits when slowed/stunned/teleported"
+Vex,2,VEX,660,1.0,45,7.5,45,None,None,None,"Flying, Splits when slowed/stunned/teleported"
+Vex,3,VEX,741,1.5,65,7.5,48,None,None,None,"Flying, Splits when slowed/stunned/teleported"
+Vex,4,VEX,837,1.5,90,7.5,52,None,None,None,"Flying, Splits when slowed/stunned/teleported"
+Vex,5,VEX,944,2.0,125,7.5,56,None,None,None,"Flying, Splits when slowed/stunned/teleported"

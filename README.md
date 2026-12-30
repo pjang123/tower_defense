@@ -122,7 +122,7 @@ Costs are the price to build. Every tower can be upgraded after that.
 | **Happy Ghast** | 525 | 3 levels | A large tower with a Happy Ghast you can ride. Right-click to mount and steer, left-click to shoot fireballs. Left alone, it fights on autopilot. |
 | **Dripstone** | 375 | 3 levels | Drops pointed dripstone on mobs: 1 at a time, 4 from level 2, 16 from level 3. Higher levels leave hazards on the path that work like landmines. |
 | **Turret** | 500 | Choose a path, up to level 4 | **Gatling:** extreme fire rate on one target. **Scatter:** a spread of arrows that covers an area. |
-| **Bombardier** | 500 | Choose a path, up to level 4 | Fires TNT. **Bigger Bombs:** larger, harder-hitting explosions. **Landmines:** places explosive charges on the path. |
+| **Bombardier** | 500 | Choose a path, up to level 4 | Fires TNT. **Bigger Bombs:** larger, harder-hitting explosions. **Landmines:** places explosive charges on the path. Flying mobs don't set them off. |
 | **Beehive** | 500 | Choose a path, up to level 6 | Summons bees. **Queen Bee:** one huge, hard-hitting bee. **Swarm:** a cloud of small, fast bees. |
 | **Gold** | 1,150 | Choose a path, up to level 4 | Never attacks. Drops barrels of gold on the track; click one to collect it. See below. |
 | **Thunder** | 5,000 | 3 levels | Strikes mobs with lightning. At level 3 it can strike every mob in the arena at once. |
@@ -153,9 +153,9 @@ There are 18 kinds of mob, each with 5 tiers. Higher tiers have more health, hit
 | Hoglin | None, but it is strong; immune to fire at tier 5 |
 | Enderman | Has a 30% chance to dodge each attack |
 | Endermite | Immune to Chorus Towers |
-| Breeze | Flies fast and deflects all shots from Archer and Turret Towers, and from bows. Everything else hurts it |
+| Breeze | Flies fast and deflects all shots from Archer and Turret Towers, and from bows. Everything else hurts it, apart from landmines |
 | Evoker | Surrounded by a shield ring that soaks up damage; break the shield before you can hurt it |
-| Vex | Flies, and splits in two when it's slowed, stunned or teleported |
+| Vex | Flies very fast, and splits in two when it's slowed, stunned or teleported |
 
 Some mobs are immune to certain effects, so a mix of tower types works better than ten of the same one.
 
@@ -257,22 +257,14 @@ From there, it's a race to see whose castle falls first. Single player has no Ar
 
 Server admins (`towerdefense.admin`, given to ops by default) also have commands to start or force-start matches, give gold or EXP for testing, trigger Armageddon early, and set up maps (plots, mob paths and arenas, with the setup wand from `/td wand`).
 
-### Practice bots
+### Practice bot
 
-To try something without another person, an admin can add two beginner opponents to the lobby:
+To try something without another person, an admin can add an opponent with `/td addbot` and take it away with `/td removebot`. There is one bot, called **BotPlayer**, and it plays like a beginner at normal prices: it builds and upgrades towers, sends mobs, spends EXP, casts a few spells and fights with a sword. While its castle is in danger it spends more on towers.
 
-| Command | What it does |
-|---|---|
-| `/td addbot` | Add both bots, or only one with `/td addbot builder` or `/td addbot rusher` |
-| `/td removebot` | Remove both bots, or only the one you name |
-
-**BotBuilder** spends most of its gold on towers, **BotRusher** on mobs. They pay the same prices as everyone else.
-
-- Join the Blitz or Standard queue and they join it too, without making you wait longer. If you leave or switch queues, they follow.
-- They play on one team against you if the numbers allow it. You can still choose your own team during the vote.
-- They accept a duel (`/td challenge BotRusher`), and vote for Armageddon only after a person has.
-- After the match they go back to the lobby and wait for you. A match with only bots left is ended.
-- They don't play Single Player, cast no spells, and don't work with a separate server for each match.
+- Join the Blitz or Standard queue and it joins too, without making you wait longer. If you leave or switch queues, it follows.
+- It accepts a duel (`/td challenge BotPlayer`), and votes for Armageddon only after a person has.
+- After the match it goes back to the lobby and waits for you. A match with only the bot left is ended.
+- It doesn't play Single Player and doesn't work with a separate server for each match.
 
 ## Match logs
 

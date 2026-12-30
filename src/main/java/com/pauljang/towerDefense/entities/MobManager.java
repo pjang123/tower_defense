@@ -219,7 +219,7 @@ public class MobManager {
             spawnLoc.getChunk().load();
         }
 
-        Mob entity = (Mob) spawnLoc.getWorld().spawnEntity(spawnLoc, type);
+        Mob entity = (Mob) spawnPlain(spawnLoc, type);
 
         // Force spawned mobs to be their adult versions
         if (entity instanceof org.bukkit.entity.Ageable ageable) {
@@ -520,7 +520,7 @@ public class MobManager {
         if (profile.getMountType() != null) {
             org.bukkit.Location spawnLoc = entity.getLocation();
             if (spawnLoc.getWorld() != null) {
-                org.bukkit.entity.Entity mount = spawnLoc.getWorld().spawnEntity(spawnLoc, profile.getMountType());
+                org.bukkit.entity.Entity mount = spawnPlain(spawnLoc, profile.getMountType());
                 // Strip the mount's wander/combat goals so it doesn't fight the velocity override,
                 // but keep its AI ENABLED so it physically moves when the tick loop sets its velocity.
                 if (mount instanceof Mob mountMob) {
@@ -561,6 +561,20 @@ public class MobManager {
             if (slow < 1) speed *= (1 - slow * left) / (1 - slow);
         }
         return speed;
+    }
+
+    /**
+     * Spawns a mob without Minecraft's random extras, such as a baby zombie on a chicken, a skeleton on a spider or
+     * armor. Every mob on the path has to be spawned with this.
+     */
+    public static org.bukkit.entity.Entity spawnPlain(Location at, EntityType type) {
+        return at.getWorld().spawnEntity(at, type, false);
+    }
+
+    /** True for mobs that fly above the path. */
+    public boolean isFlying(Mob mob) {
+        String preset = mob.getPersistentDataContainer().get(TDKeys.PRESET, PersistentDataType.STRING);
+        return preset != null && plugin.getConfig().getDouble("mobs." + preset + ".height-offset", 0.0) > 0;
     }
 
     /**
@@ -621,8 +635,7 @@ public class MobManager {
         }
 
         // Spawn a basic zombie
-        org.bukkit.entity.Zombie zombie = (org.bukkit.entity.Zombie) spawnLoc.getWorld().spawnEntity(
-            spawnLoc, EntityType.ZOMBIE);
+        org.bukkit.entity.Zombie zombie = (org.bukkit.entity.Zombie) spawnPlain(spawnLoc, EntityType.ZOMBIE);
 
         // Apply standard TD mob configuration
         zombie.setBaby(false);
@@ -748,7 +761,7 @@ public class MobManager {
         if (spawnLoc.getWorld() == null) return;
         if (!spawnLoc.getChunk().isLoaded()) spawnLoc.getChunk().load();
 
-        org.bukkit.entity.Vex child = (org.bukkit.entity.Vex) spawnLoc.getWorld().spawnEntity(spawnLoc, EntityType.VEX);
+        org.bukkit.entity.Vex child = (org.bukkit.entity.Vex) spawnPlain(spawnLoc, EntityType.VEX);
         child.setLimitedLifetime(false);
         child.setCharging(false);
 

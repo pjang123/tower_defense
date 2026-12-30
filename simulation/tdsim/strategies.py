@@ -149,6 +149,8 @@ def works_on(tower, path, tower_text, mob_text):
     deflects = re.search(r"Deflects all shots from (.*) Towers", mob_text)
     if deflects and tower in deflects.group(1).lower().split(" and "):
         return 0
+    if path == "landmines" and "Flies" in mob_text:  # the upgrade menu says flying mobs don't set them off
+        return 0
     return 0.7 if "chance to dodge" in mob_text else 1
 
 

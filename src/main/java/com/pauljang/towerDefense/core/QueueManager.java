@@ -99,7 +99,7 @@ public class QueueManager {
         removeVoteItem(player); // leaving MP for SP: drop the MP vote item
         singlePlayerQueue.add(uuid);
         player.sendMessage(ChatColor.GREEN + "You joined the Single Player queue!");
-        if (!plugin.getBots().isEmpty()) player.sendMessage(ChatColor.GRAY + "The bots only play multiplayer, so they wait in the lobby.");
+        if (plugin.getPracticeBot().isHere()) player.sendMessage(ChatColor.GRAY + "The bot only plays multiplayer, so it waits in the lobby.");
         plugin.getLogger().info(player.getName() + " joined Single Player queue. Queue size: " + singlePlayerQueue.size());
         checkQueues();
         tellIfWaiting(player);
@@ -143,7 +143,7 @@ public class QueueManager {
         }
 
         private boolean isReady() {
-            if (!plugin.getBots().anyPerson(players)) return false; // bots never play on their own
+            if (!plugin.getPracticeBot().anyPerson(players)) return false; // the bot never plays on its own
             return players.size() >= getMaxPlayers() || (players.size() >= 2 && secondsLeft <= 0);
         }
 
@@ -154,7 +154,7 @@ public class QueueManager {
             if (first) {
                 startCountdown(getWaitSeconds());
                 addedTime.add(uuid);
-            } else if (addedTime.add(uuid) && !plugin.getBots().isBot(uuid)) {
+            } else if (addedTime.add(uuid) && !plugin.getPracticeBot().isBot(uuid)) {
                 secondsLeft += getExtraSeconds();
             }
             giveVoteItem(player);
@@ -453,7 +453,7 @@ public class QueueManager {
     public boolean forceStartMultiplayer() {
         if (!canStart()) return false;
         for (Line line : linesByWait()) {
-            if (!plugin.getBots().anyPerson(line.players)) continue;
+            if (!plugin.getPracticeBot().anyPerson(line.players)) continue;
             line.start();
             return true;
         }
@@ -479,23 +479,19 @@ public class QueueManager {
             this.options = options;
             this.singlePlayer = singlePlayer;
             this.mode = mode;
-            if (hasTeams()) putBotsTogether();
+            if (hasTeams()) putBotOnRed();
         }
 
-        /** Puts the bots on one team, so that people play against them. Anyone can still choose otherwise. */
-        private void putBotsTogether() {
-            List<UUID> bots = participants.stream().filter(plugin.getBots()::isBot).toList();
-            String team = bots.size() > teamSize("2") ? "1" : "2";
-            for (UUID id : bots) {
-                if (membersOf(team).size() < teamSize(team)) teamPicks.put(id, team);
-            }
+        /** Puts the bot on the smaller team if they are uneven. People can take its place. */
+        private void putBotOnRed() {
+            participants.stream().filter(plugin.getPracticeBot()::isBot).forEach(id -> teamPicks.put(id, "2"));
         }
 
-        /** Frees a place on a full team by sending a bot away from it. */
+        /** Frees a place on a full team if the bot is on it. */
         private void makeRoom(String team) {
             List<UUID> members = membersOf(team);
             if (members.size() < teamSize(team)) return;
-            members.stream().filter(plugin.getBots()::isBot).findFirst().ifPresent(teamPicks::remove);
+            members.stream().filter(plugin.getPracticeBot()::isBot).findFirst().ifPresent(teamPicks::remove);
         }
 
         public void castVote(UUID uuid, int mapIndex) {
@@ -593,7 +589,7 @@ public class QueueManager {
         private void playerLeft(Player leaver) {
             if (finished) return;
             UUID gone = leaver.getUniqueId();
-            boolean peopleLeft = participants.stream().anyMatch(id -> !id.equals(gone) && !plugin.getBots().isBot(id));
+            boolean peopleLeft = participants.stream().anyMatch(id -> !id.equals(gone) && !plugin.getPracticeBot().isBot(id));
             if (participants.size() > 2 && peopleLeft) {
                 participants.remove(gone);
                 activeVotes.remove(gone);
