@@ -11,6 +11,7 @@ import com.pauljang.towerDefense.towers.TowerManager;
 import com.pauljang.towerDefense.towers.TowerType;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
+import org.bukkit.event.inventory.ClickType;
 
 import java.util.ArrayList;
 import java.util.BitSet;
@@ -21,8 +22,9 @@ import java.util.Map;
 
 /**
  * Plays like the better bots of the simulation (simulation/tdsim/strategies.py): it looks at both paths and works out
- * which towers stop the mobs that come, and which mobs the other team's towers can do least about. The Expert always
- * takes the best choice it finds; the Intermediate judges less exactly, is slower and leaves a few tricks out.
+ * which towers stop the mobs that come, and which mobs the other team's towers can do least about. It learns from its
+ * waves: when they don't get through, it tries something else. The Expert always takes the best choice it finds; the
+ * Intermediate judges less exactly, is slower, learns less from each wave and leaves a few tricks out.
  */
 final class SmartBrain extends Brain {
 
@@ -47,6 +49,7 @@ final class SmartBrain extends Brain {
     private static final double ZOMBIE_SPEED = 3.0; // blocks per second in that measurement
     private static final double REDSTONE_BOOST = 0.4;
     private static final int MOST_MOBS = 60;        // in one wave
+    private static final int MOST_PATIENCE = 90;    // seconds of income it saves for a wave
 
     /** One kind of mob to be ready for. {@code health}: how much of it to expect at once, {@code count}: in how many mobs. */
     private record Threat(MobStateProfile mob, double weight, double health, double count) {}
@@ -54,8 +57,11 @@ final class SmartBrain extends Brain {
     /** A purchase for the bot's defence. {@code worth}: how much it helps for each gold. */
     private record Purchase(double worth, int cost, Runnable buy) {}
 
-    /** A wave to send. {@code worth}: how much it hurts for each gold. */
-    private record Wave(double worth, String chain, int tier, int count, boolean express) {}
+    /**
+     * A wave to send. {@code worth}: how much it hurts for each gold, {@code arrives}: whether some should reach the
+     * castle, {@code expected}: the damage it should take on the way, before what the bot learned.
+     */
+    private record Wave(double worth, String chain, int tier, int count, boolean express, boolean arrives, double expected) {}
 
     private final boolean expert;
     private final double mistakes; // how far its judgement can be off: 0.8 is up to 80% too high or too low
@@ -78,6 +84,9 @@ final class SmartBrain extends Brain {
     private int spentOnTowers;
     private int spentOnMobs;
     private int nextSpell;
+    private final WaveMemory memory;
+    private boolean armageddon;
+    private boolean saving; // for a bigger wave
 
     SmartBrain(TowerDefense plugin, FakePlayer body, Match match, String arena, BotLevel level) {
         super(plugin, body, match, arena);
@@ -88,6 +97,7 @@ final class SmartBrain extends Brain {
         otherPath = pathOf(otherArena);
         path.add(castle(arena));
         otherPath.add(castle(otherArena));
+        memory = new WaveMemory(body.id, otherArena, plugin.getWaypointConfigManager().getWaypointGraph(match, otherArena), expert ? 0.6 : 0.25);
     }
 
     @Override
@@ -100,9 +110,15 @@ final class SmartBrain extends Brain {
         forget();
         List<TDMob> attackers = attackers();
         look(attackers);
-        spendExp(player);
+        memory.look(tick, match.getActiveMobs(), this::kindOf, match.getArenaHealth().getOrDefault(otherArena, 0), match.isArmageddonActive());
+        if (match.isArmageddonActive() != armageddon) { // a new phase, with its own budget
+            armageddon = match.isArmageddonActive();
+            spentOnTowers = 0;
+            spentOnMobs = 0;
+        }
+        if (!expert || !repairWithExp(player)) spendExp(player);
         if (tick >= nextSpell && castSpell(player, attackers)) nextSpell = tick + 400;
-        if (repair(player, myTowers())) return;
+        if (expert ? repairBest(player) : repair(player, myTowers())) return;
         spendGold(player);
         // It thinks slowly, so with a lot of gold it buys a few things at a time.
         for (int i = 0; i < 2 && !expert && game.getGold(body.id) > 40 * income(); i++) spendGold(player);
@@ -127,7 +143,12 @@ final class SmartBrain extends Brain {
         sendWave(player);
         int after = game.getGold(body.id);
         spentOnMobs += left - after;
-        if (after == left && !towersFirst && game.getGoldGenLevel(body.id) >= 4 && left > 60 * income()) buyTower(player); // too rich to wait
+        if (after < left || towersFirst) return;
+        boolean tooRich = !saving && game.getGoldGenLevel(body.id) >= 4 && left > 60 * income();
+        if (tooRich || (saving && castleHit)) { // no time to save while its own castle is hit
+            buyTower(player);
+            spentOnTowers += after - game.getGold(body.id);
+        }
     }
 
     private int income() {
@@ -346,6 +367,9 @@ final class SmartBrain extends Brain {
     /** Whether the next gold goes to towers. The more it is in trouble, the larger the share for towers may get. */
     private boolean wantsTowers() {
         if (match.isInGracePeriod() || lane(arena).size() < 2) return true;
+        if (expert && armageddon) { // repairs count too. Without waves of its own it can only lose
+            return spentOnTowers <= (castleHit ? 0.6 : isSafe() ? 0.35 : 0.5) * (spentOnTowers + spentOnMobs);
+        }
         double share = game.getGoldGenLevel(body.id) < 4 ? 0.3 : 0.45;
         if (castleHit) share = 0.9;
         else if (!isSafe()) share = 0.7;
@@ -481,6 +505,43 @@ final class SmartBrain extends Brain {
         }
     }
 
+    // --- Repairs ---
+
+    /** In Armageddon, repairs are the best use for EXP. Returns true if it repaired a tower. */
+    private boolean repairWithExp(Player player) {
+        Tower tower = mostMissed();
+        if (tower == null || towers.getReenableXpCost(tower) > game.getExp(body.id)) return false;
+        towers.openManageTowerGUI(player, tower.getPlotId());
+        body.click(15, ClickType.LEFT);
+        forget();
+        return true;
+    }
+
+    /** Repairs the tower it misses most with gold, unless it is time for a wave. Returns true if it did. */
+    private boolean repairBest(Player player) {
+        Tower tower = mostMissed();
+        if (tower == null || !wantsTowers()) return false;
+        int before = game.getGold(body.id);
+        boolean repaired = repair(player, List.of(tower));
+        spentOnTowers += before - game.getGold(body.id);
+        return repaired;
+    }
+
+    /** The disabled tower that would help most for the price of its repair, or null. */
+    private Tower mostMissed() {
+        List<Tower> disabled = myTowers().stream().filter(Tower::isArmageddonDisabled).toList();
+        if (disabled.isEmpty()) return null;
+        for (TowerType type : List.of(TowerType.FIRE, TowerType.POISON)) burning.put(type, burning(type, lane(arena), arena));
+        return disabled.stream().max(Comparator.comparingDouble(tower -> {
+            double help = 0;
+            if (power(tower.getType(), tower.getPathId()) != null) {
+                double[] damage = against(tower.getType(), tower.getPathId(), tower.getLevel(), tower.getPlotId());
+                for (int i = 0; i < damage.length; i++) help += threats.get(i).weight * damage[i] / threats.get(i).health;
+            }
+            return help / towers.getReenableGoldCost(tower);
+        })).orElseThrow();
+    }
+
     // --- Mobs ---
 
     /** The best it can do with this gold and one tier of one mob. */
@@ -490,23 +551,45 @@ final class SmartBrain extends Brain {
         int count = (int) Math.min(MOST_MOBS, gold / mob.getPrice());
         if (count < 1) return null;
         List<Tower> theirs = lane(otherArena);
-        double expWorth = game.getGoldGenLevel(body.id) < 4 ? 8 : 3; // EXP buys income first, then better mobs
+        double strength = expert ? memory.towerStrength(mob) : memory.towerStrengthComparedWithOthers(mob), bite = expert ? memory.bite(mob) : 1;
+        double expWorth = expWorth();
         Wave best = null;
         for (boolean express : expert ? new boolean[]{false, true} : new boolean[]{false}) {
             double extra = express ? 1 + plugin.getConfig().getDouble("economy.express-delivery-percent") / 100 : 1;
             int sent = Math.min(count, (int) (gold / extra / mob.getPrice()));
             if (sent < 1) continue;
             double cost = sent * mob.getPrice() * extra, health = sent * mob.getHp();
-            double through = Math.max(0, health - damage(theirs, otherArena, mob, sent, express));
-            // Those that get through hit the castle until they die, but a Creeper explodes only once.
-            double hits = chain.equals("creeper") ? 25 : Math.min(3000, mob.getHp());
-            double worth = through / mob.getHp() * hits * mob.getDamage() / cost + expWorth * mob.getExpReward() * sent / cost;
-            if (best == null || worth > best.worth) best = new Wave(worth, chain, tier, sent, express);
+            double expected = damage(theirs, otherArena, mob, sent, express), damage = expected * strength;
+            double through = Math.max(0, health - damage);
+            double worth = through / mob.getHp() * WaveMemory.castleDamage(mob) * bite / cost + expWorth * mob.getExpReward() * sent / cost;
+            if (expert) worth += 0.001 * health / Math.max(1, damage); // if nothing gets through: what comes closest
+            if (best == null || worth > best.worth) best = new Wave(worth, chain, tier, sent, express, through > 0, expected);
         }
         return best;
     }
 
+    /** What one EXP is worth in gold. It buys income first, then better mobs, and in the end nothing. */
+    private double expWorth() {
+        if (game.getGoldGenLevel(body.id) < 4) return 8;
+        if (!expert) return 3;
+        int left = 0, mastered = 0; // left to unlock
+        for (String chain : chains()) {
+            for (int tier = bestTier(chain) + 1; tier <= 5; tier++) left += MobManager.getTierUnlockCost(tier);
+            if (bestTier(chain) == 5) mastered++;
+        }
+        return 3.0 / (1 + mastered) * Math.max(0, 1 - game.getExp(body.id) / Math.max(1.0, left));
+    }
+
+    /**
+     * Seconds of income it saves for a wave: more after waves that failed, because a bigger one may get through. While
+     * it still needs EXP, small waves are worth it anyway.
+     */
+    private double patience() {
+        return expert ? Math.min(MOST_PATIENCE, 20 + 10 * memory.failures() * Math.max(0, 1 - expWorth() / 3)) : 20;
+    }
+
     private void sendWave(Player player) {
+        saving = false;
         int gold = game.getGold(body.id);
         boolean opening = game.getGoldGenLevel(body.id) < 4;
         if (gold < Math.max(110, income() * (opening ? 8 : 20))) return;
@@ -515,11 +598,14 @@ final class SmartBrain extends Brain {
             for (int tier = 1; tier <= bestTier(chain); tier++) {
                 Wave wave = wave(chain, tier, gold);
                 if (wave == null) continue;
-                wave = new Wave(judge(wave.worth), chain, tier, wave.count, wave.express);
+                wave = new Wave(judge(wave.worth), chain, tier, wave.count, wave.express, wave.arrives, wave.expected);
                 if (best == null || wave.worth > best.worth) best = wave;
             }
         }
         if (best == null) return;
+        saving = !opening && !best.arrives && gold < income() * patience();
+        if (saving) return;
+        memory.sent(profile(best.chain, best.tier), best.count, best.expected);
         clickSend(player, best.chain, best.tier, best.count, best.express);
         int spent = gold - game.getGold(body.id);
         if (expert && spent >= 1500 && game.getGold(body.id) >= 600) {
@@ -541,7 +627,7 @@ final class SmartBrain extends Brain {
             return;
         }
         // Then the tier that beats the other team's towers best, for the EXP it takes to get there.
-        int gold = Math.max(1000, income() * 30);
+        int gold = (int) Math.max(1000, income() * Math.max(30, patience()));
         double now = 0;
         for (String chain : chains()) now = Math.max(now, worth(chain, bestTier(chain), gold));
         String aim = null;

@@ -267,7 +267,7 @@ Server admins (`towerdefense.admin`, given to ops by default) also have commands
 | Intermediate | IntermediateBot | Builds towers that work on the mobs you send and sends mobs your towers are weak against, but decides slowly and misjudges things. |
 | Expert | ExpertBot | Always takes the best choice it finds, prepares for invisible mobs, replaces towers that don't help, uses Redstone Towers, express delivery and sabotages. |
 
-The two smarter ones work like the bots in `simulation/`: they compare what towers do, measured with `python simulation/run.py towers`, with the immunities and speed of every mob. After changing towers a lot, update the numbers at the top of `SmartBrain.java`.
+The two smarter ones work like the bots in `simulation/`: they compare what towers do, measured with `python simulation/run.py towers`, with the immunities and speed of every mob. After changing towers a lot, update the numbers at the top of `SmartBrain.java`. They also learn during a match (`WaveMemory.java`): they watch how far their waves get and switch mobs when a wave fails. The Expert also saves up for bigger waves, repairs towers with EXP and keeps attacking in Armageddon.
 
 An admin can also keep a bot in the lobby with `/td addbot [beginner|intermediate|expert]` and take it away with `/td removebot`:
 
