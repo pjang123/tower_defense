@@ -1,6 +1,7 @@
 package com.pauljang.towerDefense.core;
 
 import com.pauljang.towerDefense.TowerDefense;
+import com.pauljang.towerDefense.bots.BotLevel;
 import com.pauljang.towerDefense.bots.PracticeBot;
 import com.pauljang.towerDefense.data.WaypointConfigManager;
 import com.pauljang.towerDefense.setup.SetupManager;
@@ -24,21 +25,37 @@ public class TDCommand implements CommandExecutor {
         this.plugin = plugin;
     }
 
-    /** Adds or removes the practice bot. */
-    private void changeBot(Player player, boolean add) {
-        if (plugin.getGameManager().isOrchestrated() || plugin.getGameManager().isMatchServerMode()) {
+    /** Adds or removes the practice bot. {@code name}: its level, or null. */
+    private void changeBot(Player player, boolean add, String name) {
+        GameManager game = plugin.getGameManager();
+        PracticeBot bots = plugin.getPracticeBot();
+        if (!game.botsCanPlay()) {
             player.sendMessage(ChatColor.RED + "The bot only works when matches are played on the lobby server itself.");
             return;
         }
+        if (!add) {
+            BotLevel gone = bots.getLevel();
+            player.sendMessage(bots.remove() ? ChatColor.GREEN + gone.getPlayerName() + " was removed." : ChatColor.YELLOW + "The bot isn't here.");
+            return;
+        }
+        BotLevel level = name == null ? BotLevel.BEGINNER : BotLevel.of(name);
+        if (level == null) {
+            player.sendMessage(ChatColor.RED + "Usage: /td addbot [beginner|intermediate|expert]");
+            return;
+        }
+        if (bots.isPlaying()) {
+            player.sendMessage(ChatColor.RED + bots.getLevel().getPlayerName() + " is playing. Try again after the match.");
+            return;
+        }
         try {
-            if (!(add ? plugin.getPracticeBot().add() : plugin.getPracticeBot().remove())) {
-                player.sendMessage(ChatColor.YELLOW + PracticeBot.NAME + (add ? " is already here." : " isn't here."));
+            if (!bots.add(level)) {
+                player.sendMessage(ChatColor.YELLOW + level.getPlayerName() + " is already here.");
                 return;
             }
-            player.sendMessage(ChatColor.GREEN + PracticeBot.NAME + (add ? " is in the lobby." : " was removed."));
-            if (add) player.sendMessage(ChatColor.GRAY + "Join the Blitz or Standard queue and it joins too.");
+            player.sendMessage(ChatColor.GREEN + level.getPlayerName() + " is in the lobby.");
+            player.sendMessage(ChatColor.GRAY + "Join the Blitz or Standard queue and it joins too.");
         } catch (ReflectiveOperationException | RuntimeException e) {
-            plugin.getLogger().log(java.util.logging.Level.SEVERE, "Could not add or remove " + PracticeBot.NAME, e);
+            plugin.getLogger().log(java.util.logging.Level.SEVERE, "Could not add " + level.getPlayerName(), e);
             player.sendMessage(ChatColor.RED + "That didn't work. The server log says why.");
         }
     }
@@ -89,7 +106,7 @@ public class TDCommand implements CommandExecutor {
                 player.sendMessage(ChatColor.YELLOW + "/td gui " + ChatColor.WHITE + "- Open the Mob Spawner GUI");
                 player.sendMessage(ChatColor.YELLOW + "/td upgrades " + ChatColor.WHITE + "- Open the Player Upgrades GUI");
                 player.sendMessage(ChatColor.YELLOW + "/td armageddon " + ChatColor.WHITE + "- Force Armageddon mode in your match for testing (Admin)");
-                player.sendMessage(ChatColor.YELLOW + "/td addbot " + ChatColor.WHITE + "- Add a practice bot to the lobby. It joins the queue you join (Admin)");
+                player.sendMessage(ChatColor.YELLOW + "/td addbot [beginner|intermediate|expert] " + ChatColor.WHITE + "- Add a practice bot to the lobby. It joins the queue you join (Admin)");
                 player.sendMessage(ChatColor.YELLOW + "/td removebot " + ChatColor.WHITE + "- Remove the practice bot (Admin)");
                 break;
 
@@ -332,7 +349,7 @@ public class TDCommand implements CommandExecutor {
                     player.sendMessage(ChatColor.RED + "You must be OP or have towerdefense.admin to use this command.");
                     break;
                 }
-                changeBot(player, args[0].equalsIgnoreCase("addbot"));
+                changeBot(player, args[0].equalsIgnoreCase("addbot"), args.length > 1 ? args[1] : null);
                 break;
 
             case "forcestart":

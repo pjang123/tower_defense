@@ -13,6 +13,7 @@ public class TDMenuHolder implements InventoryHolder {
 
     public enum MenuType {
         OPEN_GAMES,
+        PLAY_BOT,
         VOTE_MAP,
         CHOOSE_DIFFICULTY,
         MOB_SPAWNER,

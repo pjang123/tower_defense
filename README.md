@@ -257,14 +257,25 @@ From there, it's a race to see whose castle falls first. Single player has no Ar
 
 Server admins (`towerdefense.admin`, given to ops by default) also have commands to start or force-start matches, give gold or EXP for testing, trigger Armageddon early, and set up maps (plots, mob paths and arenas, with the setup wand from `/td wand`).
 
-### Practice bot
+### Practice bots
 
-To try something without another person, an admin can add an opponent with `/td addbot` and take it away with `/td removebot`. There is one bot, called **BotPlayer**, and it plays like a beginner at normal prices: it builds and upgrades towers, sends mobs, spends EXP, casts a few spells and fights with a sword. While its castle is in danger it spends more on towers.
+**Play Against a Bot** in the Open Games menu starts a match without other people: choose the bot's level, then Blitz or Standard, then the map. The bot leaves again after the match. There is one bot at a time, and it pays normal prices and gets no extra gold.
+
+| Level | Name | How it plays |
+|---|---|---|
+| Beginner | BeginnerBot | Buys a bit of everything, much of it at random. |
+| Intermediate | IntermediateBot | Builds towers that work on the mobs you send and sends mobs your towers are weak against, but decides slowly and misjudges things. |
+| Expert | ExpertBot | Always takes the best choice it finds, prepares for invisible mobs, replaces towers that don't help, uses Redstone Towers, express delivery and sabotages. |
+
+The two smarter ones work like the bots in `simulation/`: they compare what towers do, measured with `python simulation/run.py towers`, with the immunities and speed of every mob. After changing towers a lot, update the numbers at the top of `SmartBrain.java`.
+
+An admin can also keep a bot in the lobby with `/td addbot [beginner|intermediate|expert]` and take it away with `/td removebot`:
 
 - Join the Blitz or Standard queue and it joins too, without making you wait longer. If you leave or switch queues, it follows.
-- It accepts a duel (`/td challenge BotPlayer`), and votes for Armageddon only after a person has.
+- It accepts a duel (such as `/td challenge ExpertBot`), and votes for Armageddon only after a person has.
 - After the match it goes back to the lobby and waits for you. A match with only the bot left is ended.
-- It doesn't play Single Player and doesn't work with a separate server for each match.
+
+Bots don't play Single Player and don't work with a separate server for each match.
 
 ## Match logs
 

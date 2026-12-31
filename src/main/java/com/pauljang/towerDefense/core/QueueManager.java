@@ -1,6 +1,7 @@
 package com.pauljang.towerDefense.core;
 
 import com.pauljang.towerDefense.TowerDefense;
+import com.pauljang.towerDefense.bots.BotLevel;
 import com.pauljang.towerDefense.data.MapManager;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
@@ -341,6 +342,30 @@ public class QueueManager {
         startVoting(new ArrayList<>(List.of(p1.getUniqueId(), p2.getUniqueId())), false, MatchMode.STANDARD);
     }
 
+    /** Starts a match between a player and a bot: the player chooses the map, then it begins. */
+    public void startBotMatch(Player player, MatchMode mode, BotLevel level) {
+        if (cannotQueue(player)) return;
+        if (!canStart()) {
+            player.sendMessage(ChatColor.RED + "Another match is being played. Try again when it's over.");
+            return;
+        }
+        Player bot;
+        try {
+            bot = plugin.getPracticeBot().addForMatch(level);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            plugin.getLogger().log(java.util.logging.Level.SEVERE, "Could not add " + level.getPlayerName(), e);
+            player.sendMessage(ChatColor.RED + "The bot can't play right now. The server log says why.");
+            return;
+        }
+        for (Player p : List.of(player, bot)) {
+            leaveQueues(p.getUniqueId());
+            cameFromQueue.remove(p.getUniqueId());
+        }
+        giveVoteItem(player); // to open the map menu again after closing it
+        player.sendMessage(ChatColor.GREEN + "You play " + mode.getDisplayName() + " against " + level.getPlayerName() + ". Choose a map!");
+        startVoting(new ArrayList<>(List.of(player.getUniqueId(), bot.getUniqueId())), false, mode);
+    }
+
     private void startVoting(List<UUID> playerIds, boolean singlePlayer, MatchMode matchMode) {
         String mode = singlePlayer ? "Single Player" : "Multiplayer " + matchMode.getDisplayName();
         plugin.getLogger().info("Starting voting for " + mode + " mode with " + playerIds.size() + " players");
@@ -496,9 +521,9 @@ public class QueueManager {
 
         public void castVote(UUID uuid, int mapIndex) {
             votes.put(uuid, mapIndex);
-            // Single player: there's no one else to wait for, so skip the countdown and start the match
-            // immediately once the lone player has voted.
-            if (singlePlayer) {
+            // Single player, or one player against the bot: there's no one else to wait for, so skip the
+            // countdown and start the match immediately once the lone player has voted.
+            if (participants.stream().filter(id -> !plugin.getPracticeBot().isBot(id)).count() == 1) {
                 if (timerTask != null) timerTask.cancel();
                 finishVoting();
                 return;

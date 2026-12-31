@@ -628,6 +628,16 @@ public class MobListener implements Listener {
                 player.closeInventory();
                 plugin.getQueueManager().toggleMultiplayerQueue(player, slot == 13
                         ? com.pauljang.towerDefense.core.MatchMode.BLITZ : com.pauljang.towerDefense.core.MatchMode.STANDARD);
+            } else if (slot == 22 && plugin.getGameManager().botsCanPlay()) {
+                plugin.getGameManager().openBotGUI(player, com.pauljang.towerDefense.bots.BotLevel.BEGINNER);
+            }
+            return;
+        }
+
+        if (menuType == MenuType.PLAY_BOT) {
+            event.setCancelled(true);
+            if (event.getWhoClicked() instanceof org.bukkit.entity.Player player) {
+                plugin.getGameManager().clickBotGUI(player, com.pauljang.towerDefense.bots.BotLevel.of(holder.getData()), event.getRawSlot());
             }
             return;
         }

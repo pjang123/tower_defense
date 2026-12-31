@@ -12,6 +12,7 @@ import java.util.Collection;
 
 
 import com.pauljang.towerDefense.TowerDefense;
+import com.pauljang.towerDefense.bots.BotLevel;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Material;
@@ -1702,13 +1703,88 @@ public class GameManager {
         gui.setItem(11, singlePlayerItem);
 
         gui.setItem(13, multiplayerButton(MatchMode.BLITZ, org.bukkit.Material.BLAZE_POWDER, ChatColor.GOLD, "Short, fast matches!",
-                blitzEarnings(), "Armageddon begins after " + plugin.getConfig().getInt("blitz.armageddon-minutes") + " minutes"));
+                blitzRules()));
         gui.setItem(15, multiplayerButton(MatchMode.STANDARD, org.bukkit.Material.DIAMOND_SWORD, ChatColor.RED, "Long matches with time to build!",
-                "Normal gold and EXP", plugin.getConfig().getBoolean("game.armageddon-automatic")
-                        ? "Armageddon begins after " + plugin.getConfig().getInt("game.armageddon-minutes") + " minutes"
-                        : "Armageddon only if players vote for it"));
+                standardRules()));
+        if (botsCanPlay()) {
+            gui.setItem(22, createCustomGUIItem(org.bukkit.Material.ZOMBIE_HEAD, ChatColor.GREEN + "" + ChatColor.BOLD + "Play Against a Bot", java.util.List.of(
+                    ChatColor.GRAY + "A multiplayer match without other people!", "",
+                    ChatColor.YELLOW + "• Beginner, Intermediate or Expert",
+                    ChatColor.YELLOW + "• Blitz or Standard, on the map you choose",
+                    ChatColor.YELLOW + "• Starts immediately", "",
+                    ChatColor.GREEN + "Click to choose your opponent!")));
+        }
 
         player.openInventory(gui);
+    }
+
+    private String[] blitzRules() {
+        return new String[]{blitzEarnings(), "Armageddon begins after " + plugin.getConfig().getInt("blitz.armageddon-minutes") + " minutes"};
+    }
+
+    private String[] standardRules() {
+        return new String[]{"Normal gold and EXP", plugin.getConfig().getBoolean("game.armageddon-automatic")
+                ? "Armageddon begins after " + plugin.getConfig().getInt("game.armageddon-minutes") + " minutes"
+                : "Armageddon only if players vote for it"};
+    }
+
+    /** Bots are players on this server, so they can't go to a separate match server. */
+    public boolean botsCanPlay() {
+        return !isOrchestrated() && !isMatchServerMode();
+    }
+
+    /** The menu for a match against a bot: its level in the top row, Blitz or Standard below. */
+    public void openBotGUI(Player player, BotLevel chosen) {
+        com.pauljang.towerDefense.ui.TDMenuHolder holder =
+                new com.pauljang.towerDefense.ui.TDMenuHolder(com.pauljang.towerDefense.ui.TDMenuHolder.MenuType.PLAY_BOT, chosen.name());
+        org.bukkit.inventory.Inventory gui = Bukkit.createInventory(holder, 45, ChatColor.DARK_BLUE + "Play Against a Bot");
+        holder.setInventory(gui);
+        org.bukkit.inventory.ItemStack filler = createCustomGUIItem(org.bukkit.Material.GRAY_STAINED_GLASS_PANE, " ", java.util.List.of());
+        for (int i = 0; i < 45; i++) gui.setItem(i, filler);
+
+        for (BotLevel level : BotLevel.values()) {
+            java.util.List<String> lore = new java.util.ArrayList<>();
+            lore.add(ChatColor.GRAY + level.getSummary());
+            lore.add("");
+            for (String habit : level.getHabits()) lore.add(ChatColor.YELLOW + "• " + habit);
+            lore.add("");
+            lore.add(level == chosen ? ChatColor.GREEN + "Your opponent" : ChatColor.WHITE + "Click to choose!");
+            org.bukkit.inventory.ItemStack item = createCustomGUIItem(level.getIcon(), level.getColor() + "" + ChatColor.BOLD + level.getDisplayName(), lore);
+            org.bukkit.inventory.meta.ItemMeta meta = item.getItemMeta();
+            meta.setEnchantmentGlintOverride(level == chosen);
+            item.setItemMeta(meta);
+            gui.setItem(BOT_LEVEL_SLOT + 2 * level.ordinal(), item);
+        }
+        gui.setItem(BOT_BLITZ_SLOT, botMatchButton(MatchMode.BLITZ, chosen, org.bukkit.Material.BLAZE_POWDER, ChatColor.GOLD, "A short, fast match!", blitzRules()));
+        gui.setItem(BOT_STANDARD_SLOT, botMatchButton(MatchMode.STANDARD, chosen, org.bukkit.Material.DIAMOND_SWORD, ChatColor.RED, "A long match with time to build!", standardRules()));
+        gui.setItem(BOT_BACK_SLOT, createCustomGUIItem(org.bukkit.Material.ARROW, ChatColor.YELLOW + "Back", java.util.List.of()));
+        player.openInventory(gui);
+    }
+
+    private static final int BOT_LEVEL_SLOT = 11; // the first level; the others are two slots further each
+    private static final int BOT_BLITZ_SLOT = 30;
+    private static final int BOT_STANDARD_SLOT = 32;
+    private static final int BOT_BACK_SLOT = 36;
+
+    private org.bukkit.inventory.ItemStack botMatchButton(MatchMode mode, BotLevel level, org.bukkit.Material icon, ChatColor color, String summary, String... rules) {
+        java.util.List<String> lore = new java.util.ArrayList<>();
+        lore.add(ChatColor.GRAY + summary);
+        lore.add("");
+        for (String rule : rules) lore.add(ChatColor.YELLOW + "• " + rule);
+        lore.add("");
+        lore.add(ChatColor.GREEN + "Click to play against " + level.getPlayerName() + "!");
+        return createCustomGUIItem(icon, color + "" + ChatColor.BOLD + "Play " + mode.getDisplayName(), lore);
+    }
+
+    /** Handles a click in the bot menu. {@code chosen}: the level it shows as chosen. */
+    public void clickBotGUI(Player player, BotLevel chosen, int slot) {
+        for (BotLevel level : BotLevel.values()) {
+            if (slot == BOT_LEVEL_SLOT + 2 * level.ordinal()) openBotGUI(player, level);
+        }
+        if (slot == BOT_BACK_SLOT) openGamesGUI(player);
+        if (slot != BOT_BLITZ_SLOT && slot != BOT_STANDARD_SLOT) return;
+        player.closeInventory();
+        plugin.getQueueManager().startBotMatch(player, slot == BOT_BLITZ_SLOT ? MatchMode.BLITZ : MatchMode.STANDARD, chosen);
     }
 
     /** The button for one of the two multiplayer queues. */
