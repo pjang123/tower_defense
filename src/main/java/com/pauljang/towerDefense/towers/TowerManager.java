@@ -145,6 +145,7 @@ public class TowerManager {
             int sizeZ = size.getBlockZ();
             
             Location placementLoc = center.clone().subtract(sizeX / 2, 0, sizeZ / 2).add(0, 1, 0);
+            java.util.Map<org.bukkit.block.Block, org.bukkit.block.data.BlockData> neighbours = stairsAround(placementLoc, size);
             try {
                 structure.place(placementLoc, true, StructureRotation.NONE, Mirror.NONE, 0, 1.0f, new Random(),
                         java.util.List.of(), java.util.List.of((region, x, y, z, entity, allowed) -> {
@@ -161,6 +162,12 @@ public class TowerManager {
                             tower.getDecorations().add(entity);
                             return true;
                         }));
+                // Minecraft connects stairs that touch. Put the neighbours' stairs and this tower's own back as they were designed.
+                neighbours.forEach((block, data) -> block.setBlockData(data, false));
+                for (org.bukkit.block.BlockState design : structure.getPalettes().isEmpty() ? java.util.List.<org.bukkit.block.BlockState>of() : structure.getPalettes().get(0).getBlocks()) {
+                    if (!(design.getBlockData() instanceof org.bukkit.block.data.type.Stairs)) continue;
+                    placementLoc.clone().add(design.getX(), design.getY(), design.getZ()).getBlock().setBlockData(design.getBlockData(), false);
+                }
             } catch (Exception e) {
                 plugin.getLogger().severe("Failed to place structure " + type.name() + " (Level " + level + "): " + e.getMessage());
                 e.printStackTrace();
@@ -357,6 +364,21 @@ public class TowerManager {
         }
     }
 
+    /** The stairs right next to a tower that is about to be built. */
+    private static java.util.Map<org.bukkit.block.Block, org.bukkit.block.data.BlockData> stairsAround(Location corner, BlockVector size) {
+        java.util.Map<org.bukkit.block.Block, org.bukkit.block.data.BlockData> stairs = new java.util.HashMap<>();
+        for (int x = -1; x <= size.getBlockX(); x++) {
+            for (int z = -1; z <= size.getBlockZ(); z++) {
+                if (x >= 0 && x < size.getBlockX() && z >= 0 && z < size.getBlockZ()) continue; // the tower itself
+                for (int y = 0; y < size.getBlockY(); y++) {
+                    org.bukkit.block.Block block = corner.clone().add(x, y, z).getBlock();
+                    if (block.getBlockData() instanceof org.bukkit.block.data.type.Stairs data) stairs.put(block, data);
+                }
+            }
+        }
+        return stairs;
+    }
+
     private void isolateTowerBlocks(Location center, BlockVector size) {
         int sizeX = size != null ? size.getBlockX() : 1;
         int sizeY = size != null ? size.getBlockY() : 3;
@@ -466,9 +488,8 @@ public class TowerManager {
             // Economy tower: never attacks, so show its barrel economy instead of a (zero) damage stat.
             int gpb = plugin.getGameManager().goldEarned(plugin.getTowerConfigManager().getStat(TowerType.GOLD, tower.getPathId(), tower.getLevel(), "gold_per_barrel", 100));
             boolean gambling = plugin.getTowerConfigManager().getStat(TowerType.GOLD, tower.getPathId(), tower.getLevel(), "gambling", false);
-            String payout = gambling ? ChatColor.LIGHT_PURPLE + "??? gold" : ChatColor.GOLD + "" + gpb + " gold/barrel";
-            lines.add(ChatColor.GREEN + "✦ " + ChatColor.GRAY + "Range: " + ChatColor.GREEN + tower.getRange() + "m" +
-                      ChatColor.GRAY + " | " + payout);
+            lines.add(gambling ? ChatColor.LIGHT_PURPLE + "??? gold/barrel"
+                    : ChatColor.GOLD + "" + gpb + " gold/barrel" + ChatColor.GRAY + " | " + ChatColor.GOLD + goldPerSecond(tower.getPathId(), tower.getLevel()) + " gold/s");
         } else {
             // ❤ DMG | ⚡  Speed | ✦ Range
             lines.add(ChatColor.RED + "❤ " + String.format("%.1f", tower.getDamage()) + " DMG" +
@@ -2592,10 +2613,14 @@ public class TowerManager {
             ));
         } else {
             java.util.List<String> stats = new java.util.ArrayList<>(java.util.List.of(
-                ChatColor.GRAY + "Level: " + ChatColor.YELLOW + tower.getLevel(),
-                ChatColor.GRAY + "Range: " + ChatColor.YELLOW + tower.getRange(),
-                ChatColor.GRAY + "Damage: " + ChatColor.YELLOW + String.format("%.1f", tower.getDamage()),
-                ChatColor.GRAY + "Attack Speed: " + ChatColor.YELLOW + String.format("%.1fs", tower.getCooldown() / 20.0)));
+                ChatColor.GRAY + "Level: " + ChatColor.YELLOW + tower.getLevel()));
+            if (tower.getType() == TowerType.GOLD) {
+                stats.addAll(goldStats(null, 0, tower.getPathId(), tower.getLevel(), ""));
+            } else {
+                stats.add(ChatColor.GRAY + "Range: " + ChatColor.YELLOW + tower.getRange());
+                stats.add(ChatColor.GRAY + "Damage: " + ChatColor.YELLOW + String.format("%.1f", tower.getDamage()));
+                stats.add(ChatColor.GRAY + "Attack Speed: " + ChatColor.YELLOW + String.format("%.1fs", tower.getCooldown() / 20.0));
+            }
             if (usesTargeting(tower)) {
                 stats.add(ChatColor.GRAY + "Targeting: " + ChatColor.YELLOW + tower.getTargetingMode().getDisplayName());
             }
@@ -2656,18 +2681,20 @@ public class TowerManager {
                 java.util.List<String> lore = new java.util.ArrayList<>(java.util.List.of(
                     ChatColor.GRAY + "Cost: " + ChatColor.YELLOW + cost + " Gold",
                     "",
-                    ChatColor.GRAY + "Stats Increase:",
-                    ChatColor.GRAY + " - Range: " + ChatColor.YELLOW + tower.getRange() + ChatColor.GREEN + " -> " + nextRange,
-                    ChatColor.GRAY + " - Damage: " + ChatColor.YELLOW + String.format("%.1f", tower.getDamage()) + ChatColor.GREEN + " -> " + String.format("%.1f", nextDamage),
-                    ChatColor.GRAY + " - Speed: " + ChatColor.YELLOW + String.format("%.1fs", tower.getCooldown() / 20.0) + ChatColor.GREEN + " -> " + String.format("%.1fs", nextCooldown / 20.0)));
+                    ChatColor.GRAY + "Stats Increase:"));
+                if (tower.getType() == TowerType.GOLD) {
+                    lore.addAll(goldStats(tower.getPathId(), tower.getLevel(), tower.getPathId(), nextLvl, " - "));
+                } else {
+                    lore.add(ChatColor.GRAY + " - Range: " + ChatColor.YELLOW + tower.getRange() + ChatColor.GREEN + " -> " + nextRange);
+                    lore.add(ChatColor.GRAY + " - Damage: " + ChatColor.YELLOW + String.format("%.1f", tower.getDamage()) + ChatColor.GREEN + " -> " + String.format("%.1f", nextDamage));
+                    lore.add(ChatColor.GRAY + " - Speed: " + ChatColor.YELLOW + String.format("%.1fs", tower.getCooldown() / 20.0) + ChatColor.GREEN + " -> " + String.format("%.1fs", nextCooldown / 20.0));
+                }
                 if (tower.getType() == TowerType.CHORUS) {
                     lore.add(ChatColor.GRAY + " - Mobs teleported: " + ChatColor.YELLOW + chorusCount(tower.getLevel()) + ChatColor.GREEN + " -> " + chorusCount(nextLvl));
                 } else if (tower.getType() == TowerType.DRIPSTONE) {
                     lore.add(ChatColor.GRAY + " - Spikes: " + ChatColor.YELLOW + spikeCount(tower.getLevel()) + ChatColor.GREEN + " -> " + spikeCount(nextLvl));
                 }
                 if ("gambling".equals(tower.getPathId())) {
-                    lore.add(ChatColor.GRAY + " - Usual prize: " + ChatColor.YELLOW + plugin.getGameManager().goldEarned((int) gamblingStat(tower, "gambling_middle", 500)) + ChatColor.GREEN + " -> "
-                            + plugin.getGameManager().goldEarned((int) (double) plugin.getTowerConfigManager().getStat(TowerType.GOLD, "gambling", nextLvl, "gambling_middle", 500.0)));
                     lore.add(ChatColor.GRAY + " - Bad luck: " + ChatColor.YELLOW + gamblingBadLuck(tower.getLevel()) + ChatColor.GREEN + " -> " + gamblingBadLuck(nextLvl));
                 }
                 if (tower.getType() == TowerType.ICE) {
@@ -2784,6 +2811,34 @@ public class TowerManager {
     public boolean isGoldBarrel(org.bukkit.entity.Entity entity) {
         return entity instanceof org.bukkit.entity.Interaction
                 && entity.getPersistentDataContainer().has(barrelKey(), org.bukkit.persistence.PersistentDataType.BYTE);
+    }
+
+    /** The gold in a barrel; for Gambling the usual prize. */
+    private int goldPerBarrel(String path, int level) {
+        TowerConfigManager config = plugin.getTowerConfigManager();
+        return plugin.getGameManager().goldEarned("gambling".equals(path) ? (int) (double) config.getStat(TowerType.GOLD, path, level, "gambling_middle", 500.0)
+                : config.getStat(TowerType.GOLD, path, level, "gold_per_barrel", 100));
+    }
+
+    /** What a Gold Tower makes on average if every barrel is collected. Only 7 in 10 Gambling barrels hold gold. */
+    private String goldPerSecond(String path, int level) {
+        double seconds = plugin.getTowerConfigManager().getCooldown(TowerType.GOLD, path, level, 400) / 20.0;
+        return String.format(java.util.Locale.US, "%.1f", goldPerBarrel(path, level) * ("gambling".equals(path) ? 0.7 : 1) / seconds);
+    }
+
+    /** The numbers of a Gold Tower for the menus, after the numbers it has now ({@code oldPath} null: only one level). */
+    private java.util.List<String> goldStats(String oldPath, int oldLevel, String path, int level, String dash) {
+        TowerConfigManager config = plugin.getTowerConfigManager();
+        java.util.function.BiFunction<String, Integer, String> every = (p, l) -> String.format(java.util.Locale.US, "%.1fs", config.getCooldown(TowerType.GOLD, p, l, 400) / 20.0);
+        String[][] rows = {
+                {"gambling".equals(path) ? "Usual Prize" : "Gold per Barrel", oldPath == null ? null : "" + goldPerBarrel(oldPath, oldLevel), "" + goldPerBarrel(path, level)},
+                {"New Barrel every", oldPath == null ? null : every.apply(oldPath, oldLevel), every.apply(path, level)},
+                {"Gold per Second", oldPath == null ? null : goldPerSecond(oldPath, oldLevel), goldPerSecond(path, level)}};
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        for (String[] row : rows) {
+            lines.add(ChatColor.GRAY + dash + row[0] + ": " + ChatColor.YELLOW + (row[1] == null ? row[2] : row[1].equals(row[2]) ? row[1] : row[1] + ChatColor.GREEN + " -> " + row[2]));
+        }
+        return lines;
     }
 
     private void tickGoldTower(Tower tower, long tick) {
@@ -3497,15 +3552,14 @@ public class TowerManager {
 
         // Build slot 19: Gold Tower (economy)
         int goldCost = plugin.getTowerConfigManager().getCost(TowerType.GOLD, 1, TowerType.GOLD.getCost());
-        double goldRange = plugin.getTowerConfigManager().getRange(TowerType.GOLD, 1, TowerType.GOLD.getRange());
         int goldPerBarrel = plugin.getTowerConfigManager().getStat(TowerType.GOLD, 1, "gold_per_barrel", 100);
         goldPerBarrel = plugin.getGameManager().goldEarned(goldPerBarrel);
         gui.setItem(19, createGUIItem(
             Material.GOLD_BLOCK,
             ChatColor.GOLD + "" + ChatColor.BOLD + "Gold Tower",
             ChatColor.GRAY + "Base Cost: " + ChatColor.YELLOW + goldCost + " Gold",
-            ChatColor.GRAY + "Range: " + ChatColor.YELLOW + goldRange + " blocks",
-            ChatColor.GRAY + "Gold per Barrel: " + ChatColor.YELLOW + goldPerBarrel + " Gold",
+            ChatColor.GRAY + "Gold per Barrel: " + ChatColor.YELLOW + goldPerBarrel,
+            ChatColor.GRAY + "Gold per Second: " + ChatColor.YELLOW + goldPerSecond(TowerConfigManager.DEFAULT_PATH, 1),
             "",
             ChatColor.GRAY + "Drops gold barrels that you click to collect."
         ));
@@ -3597,9 +3651,13 @@ public class TowerManager {
             lore.add(ChatColor.GRAY + describePath(path));
             lore.add("");
             lore.add(ChatColor.GRAY + "Upgrade Cost: " + ChatColor.YELLOW + cost + " Gold");
-            lore.add(ChatColor.GRAY + "Range: " + ChatColor.YELLOW + pRange + " blocks");
-            lore.add(ChatColor.GRAY + "Damage: " + ChatColor.YELLOW + String.format("%.1f", pDamage) + " HP");
-            lore.add(ChatColor.GRAY + "Attack Speed: " + ChatColor.YELLOW + String.format("%.2fs", pSpeed));
+            if (type == TowerType.GOLD) {
+                lore.addAll(goldStats(TowerConfigManager.DEFAULT_PATH, targetLevel - 1, path, targetLevel, ""));
+            } else {
+                lore.add(ChatColor.GRAY + "Range: " + ChatColor.YELLOW + pRange + " blocks");
+                lore.add(ChatColor.GRAY + "Damage: " + ChatColor.YELLOW + String.format("%.1f", pDamage) + " HP");
+                lore.add(ChatColor.GRAY + "Attack Speed: " + ChatColor.YELLOW + String.format("%.2fs", pSpeed));
+            }
             lore.add(ChatColor.GRAY + "Max Level: " + ChatColor.YELLOW + maxLevel);
             appendPathSpecialStat(lore, type, path, targetLevel);
             lore.add("");
@@ -3684,20 +3742,12 @@ public class TowerManager {
             case "swarm" -> lore.add(ChatColor.GRAY + "Max Bees: " + ChatColor.YELLOW
                     + plugin.getTowerConfigManager().getStat(type, path, level, "bee_count", 1));
             case "high_roller" -> {
-                int gpb = plugin.getGameManager().goldEarned(plugin.getTowerConfigManager().getStat(type, path, level, "gold_per_barrel", 150));
                 double despawn = plugin.getTowerConfigManager().getStat(type, path, level, "despawn_ticks", 300) / 20.0;
-                lore.add(ChatColor.GRAY + "Gold per Barrel: " + ChatColor.YELLOW + gpb);
                 lore.add(ChatColor.GRAY + "Despawn Timer: " + ChatColor.RED + String.format("%.0fs", despawn)
                         + ChatColor.GRAY + " (click fast!)");
             }
-            case "syndicate" -> {
-                int gpb = plugin.getGameManager().goldEarned(plugin.getTowerConfigManager().getStat(type, path, level, "gold_per_barrel", 60));
-                lore.add(ChatColor.GRAY + "Auto-collects: " + ChatColor.YELLOW + gpb + " Gold" + ChatColor.GRAY + " per barrel");
-            }
             case "gambling" -> {
-                double middle = plugin.getGameManager().goldEarned((int) (double) plugin.getTowerConfigManager().getStat(type, path, level, "gambling_middle", 500.0));
                 double jackpot = plugin.getTowerConfigManager().getStat(type, path, level, "gambling_jackpot", 1_000_000.0);
-                lore.add(ChatColor.GRAY + "Payout: usually around " + ChatColor.YELLOW + String.format(java.util.Locale.US, "%,.0f Gold", middle));
                 lore.add(ChatColor.GRAY + "Jackpot: " + ChatColor.GOLD + String.format(java.util.Locale.US, "%,.0f Gold", jackpot) + ChatColor.GRAY + " (super rare)");
                 lore.add(ChatColor.GRAY + "Bad luck: " + ChatColor.RED + gamblingBadLuck(level) + ChatColor.GRAY + " of barrels");
             }

@@ -1295,11 +1295,15 @@ public class MobManager {
                 return;
             }
 
-            // Stand still at the door — zero momentum on the mob and any vehicle it rides.
-            mob.getEntity().setVelocity(new org.bukkit.util.Vector(0, 0, 0));
-            if (mob.getEntity().getVehicle() instanceof org.bukkit.entity.Mob vehicleMob) {
-                vehicleMob.setVelocity(new org.bukkit.util.Vector(0, 0, 0));
+            // Stand still at the door, but let a mob that was knocked into the air come down again.
+            org.bukkit.entity.Mob standing = mob.getEntity().getVehicle() instanceof org.bukkit.entity.Mob vehicleMob ? vehicleMob : mob.getEntity();
+            double fall = standing.getVelocity().getY();
+            if (!standing.hasGravity()) {
+                double above = fanTarget == null ? 0 : standing.getLocation().getY() - fanTarget.getY() - heightOffset;
+                fall = above > 0.1 ? -Math.min(0.3, above) : 0;
             }
+            mob.getEntity().setVelocity(new org.bukkit.util.Vector(0, fall, 0));
+            if (standing != mob.getEntity()) standing.setVelocity(new org.bukkit.util.Vector(0, fall, 0));
 
             // Attack the castle once every 1.5 seconds with a visual/audio cue.
             long now = GameClock.now();
@@ -1360,6 +1364,8 @@ public class MobManager {
                 // The Withers get a little faster every minute, up to twice as fast.
                 speed *= Math.min(2, 1 + plugin.getConfig().getDouble("game.armageddon-wither-speedup-percent") / 100 * match.getArmageddonMinutes());
             }
+
+            speed = Math.min(speed, Math.max(0.3, Math.sqrt(distanceSq))); // the fastest ones would fly past the waypoint
 
             if (distanceSq > 0.01) {
                 if (heightOffset <= 0.0) dir.setY(0);

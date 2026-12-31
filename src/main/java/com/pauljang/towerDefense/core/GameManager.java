@@ -287,6 +287,7 @@ public class GameManager {
         // Configure world settings
         world.setDifficulty(org.bukkit.Difficulty.EASY);
         world.setAutoSave(false); // Don't auto-save match worlds
+        stopGrowth(world);
         world.setKeepSpawnInMemory(false); // Release spawn-chunk file locks so endMatch can delete the world
 
         plugin.getLogger().info("Successfully loaded world: " + worldName);
@@ -1201,6 +1202,11 @@ public class GameManager {
         updateTabNames();
     }
 
+    /** Keeps plants such as the flowers on Chorus Towers from growing. */
+    static void stopGrowth(org.bukkit.World world) {
+        world.setGameRule(org.bukkit.GameRule.RANDOM_TICK_SPEED, 0);
+    }
+
     private void handleLobbySetup() {
         cleanupBossBar();
         cleanupCastleHolograms();
@@ -1219,6 +1225,7 @@ public class GameManager {
             gameWorld.setDifficulty(org.bukkit.Difficulty.EASY);
             gameWorld.setGameRule(org.bukkit.GameRule.DO_MOB_SPAWNING, false);
             gameWorld.setGameRule(org.bukkit.GameRule.KEEP_INVENTORY, true);
+            stopGrowth(gameWorld);
         }
 
         // FIX: First, teleport all queued players from lobby_world to game_world
@@ -1825,6 +1832,7 @@ public class GameManager {
         org.bukkit.World lobbyWorld = org.bukkit.Bukkit.createWorld(lobbyCreator);
         if (lobbyWorld != null) {
             lobbyWorld.setGameRule(org.bukkit.GameRule.DO_MOB_SPAWNING, false);
+            stopGrowth(lobbyWorld);
         }
 
         // Sweep any leftover match_xxxx worlds from a previous run (crash, or a delete that was still

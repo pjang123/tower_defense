@@ -636,6 +636,8 @@ public class TDCommand implements CommandExecutor {
                 return;
             }
 
+            GameManager.stopGrowth(world);
+
             // Track the source AFTER the world is registered so unload can sync changes back to it.
             if (templateWorld != null) {
                 loadedTemplates.put(worldName, templateWorld);

@@ -23,6 +23,8 @@ import org.bukkit.scheduler.BukkitRunnable;
 
 public class MobListener implements Listener {
 
+    private static final double ARROW_SPEED = 5; // blocks per tick; a fully drawn bow in Minecraft has 3
+
     private final TowerDefense plugin;
 
     public MobListener(TowerDefense plugin) {
@@ -845,11 +847,13 @@ public class MobListener implements Listener {
                     }
                 }
 
-                int qty = event.isShiftClick() ? 5 : 1;
+                // Shift-click queues 5, or as many as the player can pay for.
+                int price = (int) profile.getPrice();
+                int qty = event.isShiftClick() ? Math.max(1, Math.min(5, plugin.getGameManager().getGold(player.getUniqueId()) / Math.max(1, price))) : 1;
 
                 // Each queued mob keeps the exact tier selected; queueing a higher tier no longer
                 // overrides previously queued lower-tier mobs of the same chain.
-                int totalCost = (int) profile.getPrice() * qty;
+                int totalCost = price * qty;
 
                 if (plugin.getGameManager().removeGold(player.getUniqueId(), totalCost)) {
                     // Track the most recently selected tier for the chain's GUI display/highlight.
@@ -863,7 +867,7 @@ public class MobListener implements Listener {
                     player.sendMessage(org.bukkit.ChatColor.GREEN + "Queued " + qty + "x "
                             + displayName + " Tier " + selectedTier + " for " + totalCost + " Gold.");
                 } else {
-                    player.sendMessage(org.bukkit.ChatColor.RED + "Not enough Gold! Requires " + totalCost + " Gold.");
+                    player.sendMessage(org.bukkit.ChatColor.RED + "Not enough Gold! One " + displayName + " Tier " + selectedTier + " costs " + price + " Gold.");
                     player.playSound(player.getLocation(), org.bukkit.Sound.ENTITY_VILLAGER_NO, 0.5f, 1.0f);
                 }
                 plugin.getMobManager().openMobTierGUI(player, chainKey);
@@ -1413,11 +1417,14 @@ public class MobListener implements Listener {
                 player.setCooldown(item.getType(), cooldownTicks);
                 
                 org.bukkit.util.Vector direction = player.getEyeLocation().getDirection();
-                org.bukkit.Location spawnLoc = player.getEyeLocation().add(direction.clone().multiply(1.2));
-                
+                org.bukkit.Location spawnLoc = player.getEyeLocation();
+
                 org.bukkit.entity.Arrow arrow = spawnLoc.getWorld().spawn(spawnLoc, org.bukkit.entity.Arrow.class);
                 arrow.setShooter(player);
-                arrow.setVelocity(direction.multiply(2.5));
+                // Straight and fast: without gravity it hits exactly what the player looks at.
+                arrow.setGravity(false);
+                arrow.setVelocity(direction.multiply(ARROW_SPEED));
+                org.bukkit.Bukkit.getScheduler().runTaskLater(plugin, arrow::remove, 60L); // it would never land by itself
                 arrow.setPickupStatus(org.bukkit.entity.AbstractArrow.PickupStatus.DISALLOWED);
 
                 // Set arrow damage based on bow level
@@ -1427,7 +1434,7 @@ public class MobListener implements Listener {
                     case 3 -> 8.0;  // Crossbow with Quick Charge III + Piercing IV
                     default -> 4.0;
                 };
-                arrow.setDamage(arrowDamage);
+                arrow.setDamage(arrowDamage * 2.5 / ARROW_SPEED); // Minecraft multiplies it by the speed again
 
                 if (item.getType() == org.bukkit.Material.CROSSBOW) {
                     player.playSound(player.getLocation(), org.bukkit.Sound.ITEM_CROSSBOW_SHOOT, 1.0f, 1.0f);
